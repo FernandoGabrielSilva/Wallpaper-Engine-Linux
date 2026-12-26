@@ -253,6 +253,45 @@ private slots:
         qunsetenv("LWE_CONFIG_FILE");
     }
 
+    void daemonPauseAndActiveCount() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper"));
+        QVERIFY(wp.open(QIODevice::WriteOnly));
+        wp.write("{}");
+        wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.engineBinary = fakeEngine;
+        lwe::WallpaperDaemon daemon(cfg);
+        QCOMPARE(daemon.activeCount(), 0);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QCOMPARE(daemon.activeCount(), 1);
+        QVERIFY(!daemon.paused());
+        QVERIFY(daemon.setPaused(true));
+        QVERIFY(daemon.paused());
+        QVERIFY(daemon.setPaused(false));
+        QVERIFY(!daemon.paused());
+        QVERIFY(daemon.stopWallpaper(""));
+        QCOMPARE(daemon.activeCount(), 0);
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
     void daemonSettingsAndHistory() {
         QTemporaryDir dir;
         qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());

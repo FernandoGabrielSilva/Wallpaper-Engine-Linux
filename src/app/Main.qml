@@ -64,6 +64,12 @@ ApplicationWindow {
                 color: "#9aa4b2"
             }
             Button {
+                text: daemon.paused ? "Retomar" : "Pausar"
+                onClicked: daemon.setPaused(!daemon.paused)
+                ToolTip.visible: hovered
+                ToolTip.text: "Pausa/retoma apenas processos gerenciados pelo app"
+            }
+            Button {
                 text: "Recentes"
                 onClicked: historyDialog.open()
             }
@@ -412,6 +418,11 @@ ApplicationWindow {
                     color: "#aeb8c7"
                     font.pixelSize: 12
                     elide: Text.ElideRight
+                }
+                Label {
+                    text: "Ativos: " + daemon.activeCount
+                    color: "#7f8b9c"
+                    font.pixelSize: 11
                 }
                 Label {
                     visible: daemon.paused

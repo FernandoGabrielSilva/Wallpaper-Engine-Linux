@@ -26,6 +26,18 @@ void WallpaperDaemon::setStatus(const QString& s) {
     emit statusChanged(m_status);
 }
 
+int WallpaperDaemon::activeCount() const {
+    int count = 0;
+    for (const auto& [_, slot] : m_slots) {
+        if (slot->process && slot->process->isRunning()) ++count;
+    }
+    return count;
+}
+
+void WallpaperDaemon::notifyActiveCount() {
+    emit activeCountChanged(activeCount());
+}
+
 MonitorSlot* WallpaperDaemon::slotFor(const QString& output) {
     auto it = m_slots.find(output);
     if (it == m_slots.end()) {
@@ -225,7 +237,7 @@ bool WallpaperDaemon::setPaused(bool paused) {
         }
     }
     emit pausedChanged(m_paused);
-    setStatus(paused ? "paused (fullscreen)" : "resumed");
+    setStatus(paused ? "paused" : "resumed");
     return ok;
 }
 
@@ -261,6 +273,7 @@ void WallpaperDaemon::onEngineStopped(const QString& output, int exitCode) {
     auto it = m_slots.find(output);
     if (it == m_slots.end()) return;
     MonitorSlot* slot = it->second.get();
+    notifyActiveCount();
     if (slot->process->wasExpectedStop() || exitCode == 0) {
         slot->restartAttempts = 0;
         return;
@@ -349,7 +362,10 @@ bool WallpaperDaemon::setMonitorOptions(const QString& output, const QVariantMap
     if (patch.contains("fps")) mc.fps = qBound(0, patch.value("fps").toInt(), 240);
     if (patch.contains("volume")) mc.volume = qBound(0, patch.value("volume").toInt(), 100);
     if (patch.contains("muted")) mc.muted = patch.value("muted").toBool();
-    mc.customOptions = true;
+    if (!patch.contains("customOptions") &&
+        (patch.contains("scaling") || patch.contains("fps") || patch.contains("volume") || patch.contains("muted"))) {
+        mc.customOptions = true;
+    }
     m_config.monitors.insert(output, mc);
     saveConfig();
     emit settingsChanged();
@@ -399,6 +415,7 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
     recordHistory(wallpaperPath);
     saveConfig();
     setStatus(QString("active on %1: %2").arg(screenRoot.isEmpty() ? "window" : screenRoot, QFileInfo(wallpaperPath).fileName()));
+    notifyActiveCount();
     return true;
 }
 
@@ -425,6 +442,7 @@ bool WallpaperDaemon::stopWallpaper(const QString& screenRoot) {
     slot->process->stop();
     slot->currentWallpaper.clear();
     setStatus(QString("stopped %1").arg(screenRoot.isEmpty() ? "window" : screenRoot));
+    notifyActiveCount();
     return true;
 }
 

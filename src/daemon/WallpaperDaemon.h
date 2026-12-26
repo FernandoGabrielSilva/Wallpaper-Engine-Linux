@@ -30,6 +30,7 @@ class WallpaperDaemon : public QObject {
     Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
     Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY activeCountChanged)
 public:
     explicit WallpaperDaemon(AppConfig config, QObject* parent = nullptr);
 
@@ -61,6 +62,7 @@ public:
     QStringList favorites() const { return m_config.favorites; }
     QStringList history() const { return m_config.history; }
     bool paused() const { return m_paused; }
+    int activeCount() const;
     const QVector<WallpaperProject>& wallpapers() const { return m_wallpapers; }
     const AppConfig& config() const { return m_config; }
 
@@ -73,9 +75,11 @@ signals:
     void favoritesChanged(const QStringList& favorites);
     void historyChanged(const QStringList& history);
     void pausedChanged(bool paused);
+    void activeCountChanged(int count);
 
 private:
     void setStatus(const QString& s);
+    void notifyActiveCount();
     MonitorSlot* slotFor(const QString& output);
     LaunchOptions makeLaunchOptions(const QString& wallpaperPath, const QString& screenRoot) const;
     void syncPropertiesLive();
