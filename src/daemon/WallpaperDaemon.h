@@ -46,6 +46,8 @@ public:
     Q_INVOKABLE QString engineBinary() const;
 
     Q_INVOKABLE bool updateSettings(const QVariantMap& patch);
+    Q_INVOKABLE bool setMonitorOptions(const QString& output, const QVariantMap& patch);
+    Q_INVOKABLE QVariantMap monitorOptions(const QString& output) const;
     Q_INVOKABLE void toggleFavorite(const QString& path);
     Q_INVOKABLE bool clearHistory();
     Q_INVOKABLE bool setPaused(bool paused);

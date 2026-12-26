@@ -156,7 +156,11 @@ private slots:
         QTemporaryDir dir;
         lwe::AppConfig cfg = lwe::AppConfig::defaults();
         cfg.fpsLimit = 45;
-        cfg.monitors.insert("HDMI-A-1", lwe::MonitorConfig{"path", "fit", 30, 80, false});
+        lwe::MonitorConfig mc;
+        mc.wallpaper = "path";
+        mc.fps = 30;
+        mc.volume = 80;
+        cfg.monitors.insert("HDMI-A-1", mc);
         cfg.wallpaperProperties.insert("/tmp/wp", QVariantMap{{"a", "0.5"}});
         cfg.pauseOnFullscreen = true;
         cfg.autoRestartEngine = true;
@@ -225,6 +229,28 @@ private slots:
         QCOMPARE(xrandr[0].width, 1920);
         QCOMPARE(xrandr[0].refreshRate, 60.0);
         QVERIFY(xrandr[0].primary);
+    }
+
+    void monitorOptionsOverride() {
+        QTemporaryDir dir;
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.engineBinary = "/bin/true";
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(!daemon.setMonitorOptions("", {{"fps", 30}}));
+        QVERIFY(daemon.setMonitorOptions("HDMI-A-1", {{"fps", 45}, {"scaling", "fill"}, {"volume", 40}, {"muted", true}}));
+        const auto opts = daemon.monitorOptions("HDMI-A-1");
+        QVERIFY(opts.value("customOptions").toBool());
+        QCOMPARE(opts.value("fps").toInt(), 45);
+        QCOMPARE(opts.value("scaling").toString(), QString("fill"));
+        QCOMPARE(opts.value("volume").toInt(), 40);
+        QVERIFY(opts.value("muted").toBool());
+        QVERIFY(!daemon.setMonitorOptions("HDMI-A-1", {{"scaling", "invalid"}}));
+
+        const auto loaded = lwe::Config::load(dir.filePath("cfg.json"));
+        QVERIFY(loaded.monitors.value("HDMI-A-1").customOptions);
+        QCOMPARE(loaded.monitors.value("HDMI-A-1").fps, 45);
+        qunsetenv("LWE_CONFIG_FILE");
     }
 
     void daemonSettingsAndHistory() {

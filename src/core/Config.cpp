@@ -18,6 +18,7 @@ AppConfig AppConfig::defaults() {
 static QJsonObject monitorToJson(const MonitorConfig& m) {
     QJsonObject o;
     o["wallpaper"] = m.wallpaper;
+    o["custom_options"] = m.customOptions;
     o["scaling"] = m.scaling;
     o["fps"] = m.fps;
     o["volume"] = m.volume;
@@ -27,6 +28,7 @@ static QJsonObject monitorToJson(const MonitorConfig& m) {
 static MonitorConfig monitorFromJson(const QJsonObject& o) {
     MonitorConfig m;
     m.wallpaper = o.value("wallpaper").toString();
+    m.customOptions = o.value("custom_options").toBool(false);
     m.scaling = o.value("scaling").toString("fit");
     m.fps = o.value("fps").toInt(0);
     m.volume = o.value("volume").toInt(100);

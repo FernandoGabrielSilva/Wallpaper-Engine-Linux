@@ -8,6 +8,7 @@ namespace lwe {
 
 struct MonitorConfig {
     QString wallpaper;
+    bool customOptions = false; // use scaling/fps/volume/muted below instead of global settings
     QString scaling = "fit";
     int fps = 0;
     int volume = 100;

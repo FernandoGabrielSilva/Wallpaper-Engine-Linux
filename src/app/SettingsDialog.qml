@@ -7,11 +7,23 @@ Dialog {
     title: "Configurações"
     modal: true
     anchors.centerIn: Overlay.overlay
-    width: 580
-    height: 620
+    width: 620
+    height: 740
     standardButtons: Dialog.Close
 
+    function loadMonitorOptions() {
+        const out = monitorCombo.currentText
+        if (!out) return
+        const o = daemon.monitorOptions(out)
+        monScalingCombo.currentIndex = monScalingCombo.indexOfValue(o.scaling || "fit")
+        monFpsField.value = o.fps || 0
+        monVolumeField.value = o.volume === undefined ? 100 : o.volume
+        monMuteSwitch.checked = !!o.muted
+    }
+
     onOpened: {
+        monitorCombo.model = daemon.monitors
+        loadMonitorOptions()
         const s = daemon.settings
         engineField.text = s.engineBinary || ""
         assetsField.text = s.assetsDir || ""
@@ -97,6 +109,47 @@ Dialog {
                     Layout.fillWidth: true
                     Label { text: "Modo da transição"; color: "#9aa4b2"; Layout.preferredWidth: 130 }
                     ComboBox { id: modeCombo; model: ["freeze", "continue"]; Layout.fillWidth: true }
+                }
+
+                Label { text: "Por monitor (sobrescreve vídeo/áudio global)"; font.bold: true; color: "#f2f4f8" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Output"; color: "#9aa4b2"; Layout.preferredWidth: 130 }
+                    ComboBox {
+                        id: monitorCombo
+                        Layout.fillWidth: true
+                        onCurrentTextChanged: loadMonitorOptions()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Scaling"; color: "#9aa4b2"; Layout.preferredWidth: 130 }
+                    ComboBox { id: monScalingCombo; model: ["default", "fit", "fill", "stretch"]; Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Limite de FPS (0 = global)"; color: "#9aa4b2"; Layout.preferredWidth: 190 }
+                    SpinBox { id: monFpsField; from: 0; to: 240; Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Volume (%)"; color: "#9aa4b2"; Layout.preferredWidth: 190 }
+                    SpinBox { id: monVolumeField; from: 0; to: 100; Layout.fillWidth: true }
+                }
+                Switch { id: monMuteSwitch; text: "Silenciar áudio neste monitor" }
+                Button {
+                    text: "Salvar opções do monitor"
+                    enabled: !!monitorCombo.currentText
+                    onClicked: {
+                        const ok = daemon.setMonitorOptions(monitorCombo.currentText, {
+                            "customOptions": true,
+                            "scaling": monScalingCombo.currentText,
+                            "fps": monFpsField.value,
+                            "volume": monVolumeField.value,
+                            "muted": monMuteSwitch.checked
+                        })
+                        statusLabel.text = ok ? ("Opções salvas para " + monitorCombo.currentText) : "Falha ao salvar"
+                    }
                 }
             }
         }

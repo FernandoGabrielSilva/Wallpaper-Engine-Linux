@@ -309,8 +309,59 @@ LaunchOptions WallpaperDaemon::makeLaunchOptions(const QString& wallpaperPath, c
     opt.transition = m_config.transition;
     opt.transitionDurationMs = m_config.transitionDurationMs;
     opt.transitionMode = m_config.transitionMode;
+    const MonitorConfig mc = m_config.monitors.value(screenRoot);
+    if (!screenRoot.isEmpty() && mc.customOptions) {
+        if (!mc.scaling.isEmpty()) opt.scaling = mc.scaling;
+        if (mc.fps > 0) opt.fps = mc.fps;
+        opt.volume = mc.volume;
+        opt.muted = mc.muted;
+    }
     opt.properties = currentProperties();
     return opt;
+}
+
+QVariantMap WallpaperDaemon::monitorOptions(const QString& output) const {
+    const MonitorConfig mc = m_config.monitors.value(output);
+    return {
+        {"customOptions", mc.customOptions},
+        {"scaling", mc.scaling},
+        {"fps", mc.fps},
+        {"volume", mc.volume},
+        {"muted", mc.muted},
+    };
+}
+
+bool WallpaperDaemon::setMonitorOptions(const QString& output, const QVariantMap& patch) {
+    if (output.isEmpty()) {
+        emit error("monitor output is empty");
+        return false;
+    }
+    MonitorConfig mc = m_config.monitors.value(output);
+    if (patch.contains("customOptions")) mc.customOptions = patch.value("customOptions").toBool();
+    if (patch.contains("scaling")) {
+        const QString v = patch.value("scaling").toString();
+        if (v != "default" && v != "fit" && v != "fill" && v != "stretch") {
+            emit error("invalid scaling mode: " + v);
+            return false;
+        }
+        mc.scaling = v;
+    }
+    if (patch.contains("fps")) mc.fps = qBound(0, patch.value("fps").toInt(), 240);
+    if (patch.contains("volume")) mc.volume = qBound(0, patch.value("volume").toInt(), 100);
+    if (patch.contains("muted")) mc.muted = patch.value("muted").toBool();
+    mc.customOptions = true;
+    m_config.monitors.insert(output, mc);
+    saveConfig();
+    emit settingsChanged();
+
+    auto it = m_slots.find(output);
+    if (it != m_slots.end() && !it->second->currentWallpaper.isEmpty()) {
+        const QString wp = it->second->currentWallpaper;
+        it->second->process->stop();
+        return applyWallpaper(wp, output);
+    }
+    setStatus(QString("options saved for %1").arg(output));
+    return true;
 }
 
 bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString& screenRoot) {
@@ -343,10 +394,6 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
     if (!screenRoot.isEmpty()) {
         MonitorConfig mc = m_config.monitors.value(screenRoot);
         mc.wallpaper = wallpaperPath;
-        mc.scaling = opt.scaling;
-        mc.fps = opt.fps;
-        mc.volume = opt.volume;
-        mc.muted = opt.muted;
         m_config.monitors.insert(screenRoot, mc);
     }
     recordHistory(wallpaperPath);
