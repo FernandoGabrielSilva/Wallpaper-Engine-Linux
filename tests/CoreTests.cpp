@@ -106,6 +106,24 @@ private slots:
         QCOMPARE(p.all()[1].value, QString("true"));
     }
 
+    void propertyColorsAndConditions() {
+        QCOMPARE(lwe::WallpaperProperties::colorToHex("0.28235 0.40392 0.54118"), QString("#48678a"));
+        QCOMPARE(lwe::WallpaperProperties::colorToHex("1 0 0"), QString("#ff0000"));
+        QCOMPARE(lwe::WallpaperProperties::hexToColor("#ff0000"), QString("1 0 0"));
+
+        const QMap<QString, QString> vals{
+            {"a", "true"}, {"b", "false"}, {"n", "1"}, {"mode", "night"}
+        };
+        QVERIFY(lwe::WallpaperProperties::evaluateCondition("", vals));
+        QVERIFY(lwe::WallpaperProperties::evaluateCondition("a.value", vals));
+        QVERIFY(lwe::WallpaperProperties::evaluateCondition("a.value && n.value == 1", vals));
+        QVERIFY(lwe::WallpaperProperties::evaluateCondition("mode.value == 'night' || b.value", vals));
+        QVERIFY(lwe::WallpaperProperties::evaluateCondition("!b.value && n.value > 0", vals));
+        QVERIFY(!lwe::WallpaperProperties::evaluateCondition("b.value", vals));
+        QVERIFY(!lwe::WallpaperProperties::evaluateCondition("missing.value", vals));
+        QVERIFY(!lwe::WallpaperProperties::evaluateCondition("a.value && b.value", vals));
+    }
+
     void configRoundTrip() {
         QTemporaryDir dir;
         lwe::AppConfig cfg = lwe::AppConfig::defaults();

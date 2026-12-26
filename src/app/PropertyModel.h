@@ -17,7 +17,8 @@ public:
         StepRole,
         ConditionRole,
         OptionsRole,
-        EditableRole
+        EditableRole,
+        VisibleRole
     };
 
     explicit PropertyModel(QObject* parent = nullptr);
@@ -30,11 +31,15 @@ public:
     Q_INVOKABLE QString keyAt(int row) const;
     Q_INVOKABLE QString valueAt(int row) const;
     Q_INVOKABLE bool setValueByKey(const QString& key, const QString& value);
+    Q_INVOKABLE static QString colorToHex(const QString& value);
+    Q_INVOKABLE static QString hexToColor(const QString& hex);
 
 signals:
     void valueChanged(const QString& key, const QString& value);
 
 private:
+    QMap<QString, QString> effectiveValues() const;
+
     QVector<WallpaperPropertyDef> m_defs;
     QVariantMap m_overrides;
 };

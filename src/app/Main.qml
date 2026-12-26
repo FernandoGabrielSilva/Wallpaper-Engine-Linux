@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQml.Models
+import QtQuick.Dialogs
 
 ApplicationWindow {
     id: root
@@ -265,8 +266,11 @@ ApplicationWindow {
                         clip: true
                         model: daemon.properties
                         delegate: Column {
+                            id: propRow
                             width: propList.width
+                            visible: model.visible
                             spacing: 4
+                            property string hex: daemon.properties.colorToHex(model.value)
                             RowLayout {
                                 width: parent.width
                                 Label {
@@ -300,8 +304,33 @@ ApplicationWindow {
                                     }
                                     onActivated: daemon.setProperty(key, options[currentIndex].value)
                                 }
+                                Button {
+                                    visible: typeName === "color"
+                                    Layout.preferredWidth: 160
+                                    text: propRow.hex || "Escolher cor"
+                                    onClicked: {
+                                        colorDialog.currentKey = key
+                                        if (propRow.hex) colorDialog.selectedColor = propRow.hex
+                                        colorDialog.open()
+                                    }
+                                    contentItem: RowLayout {
+                                        implicitHeight: 24
+                                        Rectangle {
+                                            Layout.preferredWidth: 16
+                                            Layout.preferredHeight: 16
+                                            radius: 3
+                                            color: propRow.hex || "transparent"
+                                            border.color: "#6f7a8a"
+                                        }
+                                        Label {
+                                            text: propRow.hex || "Escolher cor"
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
                                 TextField {
-                                    visible: typeName !== "bool" && typeName !== "slider" && typeName !== "combo" && typeName !== "group" && typeName !== "text"
+                                    visible: typeName !== "bool" && typeName !== "slider" && typeName !== "combo" && typeName !== "color"
                                     Layout.preferredWidth: 160
                                     text: value
                                     color: "#eef2f7"
@@ -311,6 +340,15 @@ ApplicationWindow {
                             }
                         }
                         ScrollBar.vertical: ScrollBar {}
+                    }
+                    ColorDialog {
+                        id: colorDialog
+                        property string currentKey: ""
+                        title: "Cor da propriedade"
+                        onAccepted: {
+                            if (currentKey)
+                                daemon.setProperty(currentKey, daemon.properties.hexToColor(selectedColor.toString()))
+                        }
                     }
 
                     Label { text: "Output (vazio = janela)"; color: "#9aa4b2"; font.pixelSize: 11 }

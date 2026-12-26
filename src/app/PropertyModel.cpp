@@ -34,8 +34,10 @@ QVariant PropertyModel::data(const QModelIndex& index, int role) const {
     }
     case EditableRole: {
         const QString t = d.type.trimmed().toLower();
-        return t != "text" && t != "group";
+        return t != "text" && t != "group" && t != "scenetexture" && t != "usershortcut";
     }
+    case VisibleRole:
+        return WallpaperProperties::evaluateCondition(d.condition, effectiveValues());
     default: return {};
     }
 }
@@ -52,6 +54,7 @@ QHash<int, QByteArray> PropertyModel::roleNames() const {
         {ConditionRole, "condition"},
         {OptionsRole, "options"},
         {EditableRole, "editable"},
+        {VisibleRole, "visible"},
     };
 }
 
@@ -77,12 +80,31 @@ bool PropertyModel::setValueByKey(const QString& key, const QString& value) {
     for (int i = 0; i < m_defs.size(); ++i) {
         if (m_defs[i].key == key) {
             m_overrides.insert(key, value);
-            emit dataChanged(index(i), index(i), {ValueRole});
+            emit dataChanged(index(i), index(i), {ValueRole, VisibleRole});
+            if (m_defs.size() > 1) {
+                emit dataChanged(index(0), index(m_defs.size() - 1), {VisibleRole});
+            }
             emit valueChanged(key, value);
             return true;
         }
     }
     return false;
+}
+
+QString PropertyModel::colorToHex(const QString& value) {
+    return WallpaperProperties::colorToHex(value);
+}
+
+QString PropertyModel::hexToColor(const QString& hex) {
+    return WallpaperProperties::hexToColor(hex);
+}
+
+QMap<QString, QString> PropertyModel::effectiveValues() const {
+    QMap<QString, QString> values;
+    for (const auto& d : m_defs) {
+        values.insert(d.key, m_overrides.value(d.key, d.value).toString());
+    }
+    return values;
 }
 
 } // namespace lwe
