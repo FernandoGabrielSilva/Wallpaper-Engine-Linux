@@ -257,6 +257,7 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
         emit error(err);
         return false;
     }
+    if (m_paused && slot->process->ownsProcess()) slot->process->setPaused(true);
     slot->currentWallpaper = wallpaperPath;
     m_config.defaultWallpaper = wallpaperPath;
     if (!screenRoot.isEmpty()) {

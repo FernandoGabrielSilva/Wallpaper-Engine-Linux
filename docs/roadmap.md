@@ -5,31 +5,27 @@
 - Capacidades: scene/video/web (parcial), Wayland layer-shell + X11, MPRIS, áudio, propriedades, transições, captura.
 - Lacunas principais: GUI, biblioteca Steam completa, multi-monitor orquestrado, pausa inteligente, paridade scene/web/app.
 
-## Fase 2 - Fundação (em andamento, este commit)
+## Fase 2 - Fundação (concluída)
 - [x] Repo/app base Qt6 + CMake.
-- [x] Config/log/paths XDG.
+- [x] Config/log/paths XDG (override `LWE_CONFIG_FILE` para testes).
 - [x] Scanner Steam Workshop read-only.
 - [x] Adaptador do motor + handoff por socket + spawn por output.
 - [x] UI mínima funcional (lista/preview/aplicar/parar).
+
+## Fase 3/4 - Monitores, biblioteca e configurações (concluída)
 - [x] Persistência de perfil por monitor (`monitors` no config.json).
-- [x] Detecção de outputs via Hyprland (`hyprctl monitors -j`) + selector "aplicar em todos".
+- [x] Detecção de outputs: Hyprland (`hyprctl`), `wlr-randr`, `swaymsg`, `xrandr`; selector "aplicar em todos".
 - [x] Leitura/edição de propriedades de `project.json` + persistência + repasse ao motor.
-- [x] Busca, filtro por tipo, favoritos persistidos.
-- [x] Testes unitários de protocolo de controle/config/propriedades/scanner.
-- [ ] Serviço user/systemd + restauração automática na inicialização.
-- [ ] Detecção de outputs em outros compositores (sway/wlr-randr/xrandr).
+- [x] Busca, filtro por tipo, favoritos persistidos e histórico de recentes.
+- [x] Painel de configurações gerais (engine, assets, roots, scaling, FPS, áudio, transições, pausa).
+- [x] Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado).
+- [x] Templates de autostart (`.desktop`, `systemd --user`) + `LWE_AUTOSTART=1`.
+- [x] Testes unitários (protocolo, config, propriedades, parsers de monitor, settings).
 
-## Fase 3 - Integração gráfica/monitores
-- Gerenciar outputs reais, aplicar por monitor, recovery/hotplug.
-
-## Fase 4 - Biblioteca
-- Metadados ricos, filtros/busca/favoritos/histórico, libs Steam adicionais, cache.
-
-## Fase 5 - UI completa
-- Página do wallpaper, editor de propriedades, configurações, UX polida.
-
-## Fase 6 - Fidelidade
-- Propriedades live completas, gaps scene/web/video, testes por wallpaper real.
-
-## Fase 7 - Produto
-- Pausa fullscreen/jogo, limites de recursos, empacotamento Arch, docs finais.
+## Próximas fases
+- [ ] Hotplug/restart do compositor com recuperação de outputs e reaplicação.
+- [ ] Paridade scene/web/video (limitações herdadas do motor-base).
+- [ ] Gerenciamento de múltiplas bibliotecas Steam (steamapps extras) e cache de metadados.
+- [ ] Editor de propriedades completo (`condition`/`group`, sincronização live sem reaplicar).
+- [ ] Pausa em instâncias externas (requer extensão do protocolo do motor) e políticas por app.
+- [ ] Empacotamento Arch (PKGBUILD) e instalação automatizada do serviço.
