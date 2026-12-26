@@ -13,7 +13,7 @@ class HyprlandIpc : public QObject {
     Q_OBJECT
 public:
     explicit HyprlandIpc(QObject* parent = nullptr);
-    ~HyprlandIpc() override = default;
+    ~HyprlandIpc() override;
 
     static bool isAvailable();
     static QString socketPath();

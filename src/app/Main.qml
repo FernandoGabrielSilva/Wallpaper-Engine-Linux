@@ -21,6 +21,10 @@ ApplicationWindow {
     property string filterType: "all"
     property bool onlyFavorites: false
 
+    onSearchTextChanged: wallpaperModel.searchText = searchText
+    onFilterTypeChanged: wallpaperModel.filterType = filterType
+    onOnlyFavoritesChanged: wallpaperModel.onlyFavorites = onlyFavorites
+
     header: ToolBar {
         padding: 10
         background: Rectangle { color: "#1b1f27" }
@@ -119,27 +123,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 8
                     clip: true
-                    model: SortFilterProxyModel {
-                        sourceModel: wallpaperModel
-                        filters: [
-                            ValueFilter {
-                                roleName: "title"
-                                value: "*" + root.searchText + "*"
-                                wildcard: true
-                                enabled: root.searchText !== ""
-                            },
-                            ValueFilter {
-                                roleName: "typeName"
-                                value: root.filterType
-                                enabled: root.filterType !== "all"
-                            },
-                            ValueFilter {
-                                roleName: "isFavorite"
-                                value: true
-                                enabled: root.onlyFavorites
-                            }
-                        ]
-                    }
+                    model: wallpaperModel
                     spacing: 6
                     delegate: Rectangle {
                         width: list.width
@@ -156,7 +140,7 @@ ApplicationWindow {
                                 Image {
                                     anchors.right: parent.right; anchors.top: parent.top
                                     width: 16; height: 16
-                                    source: isFavorite ? "qrc:/qt/qml/LinuxWallpaperEngine/star.png" : ""
+                                    source: isFavorite ? "star.png" : ""
                                     visible: isFavorite
                                 }
                                 Image {
@@ -186,13 +170,24 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             onClicked: {
-                                if (!root.onlyFavorites) daemon.toggleFavorite(path)
                                 root.selectedPath = path
                                 root.selectedTitle = title
                                 root.selectedPreview = preview
                                 root.selectedType = typeName
                                 daemon.loadProperties(path)
                             }
+                        }
+                        Button {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 4
+                            width: 28; height: 28
+                            padding: 0
+                            text: isFavorite ? "★" : "☆"
+                            ToolTip.visible: hovered
+                            ToolTip.text: isFavorite ? "Remover dos favoritos" : "Adicionar aos favoritos"
+                            onClicked: daemon.toggleFavorite(path)
+                            background: Rectangle { color: "#1b1f27"; radius: 4; border.color: "#3b4557" }
                         }
                     }
                     ScrollBar.vertical: ScrollBar {}

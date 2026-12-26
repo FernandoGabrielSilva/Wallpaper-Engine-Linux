@@ -7,6 +7,10 @@
 
 namespace lwe {
 
+HyprlandIpc::~HyprlandIpc() {
+    stop();
+}
+
 HyprlandIpc::HyprlandIpc(QObject* parent) : QObject(parent) {
     m_reconnectTimer.setInterval(2000);
     connect(&m_reconnectTimer, &QTimer::timeout, this, &HyprlandIpc::start);
@@ -61,7 +65,10 @@ void HyprlandIpc::stop() {
     m_manualStop = true;
     m_reconnectTimer.stop();
     if (m_socket.state() != QLocalSocket::UnconnectedState) m_socket.disconnectFromServer();
-    if (m_activeWindowProc.state() != QProcess::NotRunning) m_activeWindowProc.kill();
+    if (m_activeWindowProc.state() != QProcess::NotRunning) {
+        m_activeWindowProc.kill();
+        m_activeWindowProc.waitForFinished(500);
+    }
 }
 
 bool HyprlandIpc::isConnected() const {

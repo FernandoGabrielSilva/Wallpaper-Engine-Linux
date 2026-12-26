@@ -9,9 +9,24 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 
+#include <QtGlobal>
+
 using namespace lwe;
 
+static void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+    const QString text = qFormatLogMessage(type, ctx, msg);
+    switch (type) {
+    case QtDebugMsg: Logger::debug("qt", text); break;
+    case QtInfoMsg: Logger::info("qt", text); break;
+    case QtWarningMsg: Logger::warn("qt", text); break;
+    case QtCriticalMsg:
+    case QtFatalMsg: Logger::error("qt", text); break;
+    }
+    if (type == QtFatalMsg) abort();
+}
+
 int main(int argc, char* argv[]) {
+    qInstallMessageHandler(qtMessageHandler);
     QGuiApplication app(argc, argv);
     QGuiApplication::setOrganizationName("linux-wallpaper-engine");
     QGuiApplication::setApplicationName("Linux Wallpaper Engine");
@@ -28,7 +43,8 @@ int main(int argc, char* argv[]) {
     QObject::connect(&daemon, &WallpaperDaemon::wallpapersChanged, [&]() {
         model.setProjects(daemon.wallpapers());
     });
-    model.setFavorites(QSet<QString>(daemon.favorites().begin(), daemon.favorites().end()));
+    const QStringList initialFavorites = daemon.favorites();
+    model.setFavorites(QSet<QString>(initialFavorites.begin(), initialFavorites.end()));
     QObject::connect(&daemon, &WallpaperDaemon::favoritesChanged, [&](const QStringList& favs) {
         model.setFavorites(QSet<QString>(favs.begin(), favs.end()));
     });

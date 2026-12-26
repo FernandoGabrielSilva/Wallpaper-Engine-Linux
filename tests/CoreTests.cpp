@@ -1,3 +1,4 @@
+#include "app/WallpaperModel.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -122,6 +123,33 @@ private slots:
         QVERIFY(!lwe::WallpaperProperties::evaluateCondition("b.value", vals));
         QVERIFY(!lwe::WallpaperProperties::evaluateCondition("missing.value", vals));
         QVERIFY(!lwe::WallpaperProperties::evaluateCondition("a.value && b.value", vals));
+    }
+
+    void wallpaperModelFilters() {
+        lwe::WallpaperModel model;
+        QVector<lwe::WallpaperProject> projects(3);
+        projects[0].id = "10"; projects[0].title = "Rainy Night"; projects[0].type = lwe::WallpaperType::Scene;
+        projects[0].path = "/wp/10"; projects[0].valid = true;
+        projects[1].id = "20"; projects[1].title = "Cozy Winter"; projects[1].type = lwe::WallpaperType::Video;
+        projects[1].path = "/wp/20"; projects[1].valid = true;
+        projects[2].id = "30"; projects[2].title = "Winter Scene"; projects[2].type = lwe::WallpaperType::Scene;
+        projects[2].path = "/wp/30"; projects[2].valid = true;
+        model.setProjects(projects);
+        QCOMPARE(model.rowCount(), 3);
+
+        model.setSearchText("winter");
+        QCOMPARE(model.rowCount(), 2);
+        model.setFilterType("scene");
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.pathAt(0), QString("/wp/30"));
+
+        model.setSearchText("");
+        model.setFilterType("all");
+        model.setOnlyFavorites(true);
+        QCOMPARE(model.rowCount(), 0);
+        model.setFavorites({"/wp/10", "/wp/20"});
+        QCOMPARE(model.rowCount(), 2);
+        QCOMPARE(model.data(model.index(0, 0), lwe::WallpaperModel::FavoriteRole).toBool(), true);
     }
 
     void configRoundTrip() {

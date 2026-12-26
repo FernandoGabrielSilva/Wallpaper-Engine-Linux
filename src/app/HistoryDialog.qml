@@ -23,20 +23,25 @@ Dialog {
             model: daemon.history
             delegate: ItemDelegate {
                 width: historyList.width
-                text: modelData
-                elide: Text.ElideMiddle
                 onClicked: {
                     root.close()
                     root.selectWallpaper(modelData)
                 }
-            }
-            Label {
-                anchors.centerIn: parent
-                visible: count === 0
-                text: "Nenhum wallpaper aplicado ainda"
-                color: "#9aa4b2"
+                contentItem: Label {
+                    text: modelData
+                    elide: Text.ElideMiddle
+                    verticalAlignment: Text.AlignVCenter
+                    color: "#eef2f7"
+                    font.pixelSize: 12
+                }
             }
             ScrollBar.vertical: ScrollBar {}
+        }
+        Label {
+            visible: historyList.count === 0
+            text: "Nenhum wallpaper aplicado ainda"
+            color: "#9aa4b2"
+            Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         }
 
         RowLayout {
