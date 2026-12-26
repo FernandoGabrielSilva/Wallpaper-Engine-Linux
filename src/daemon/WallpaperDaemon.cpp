@@ -1,0 +1,317 @@
+#include "daemon/WallpaperDaemon.h"
+#include "core/Logger.h"
+#include "core/Paths.h"
+#include "steam/SteamLibraryScanner.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
+
+namespace lwe {
+
+WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
+    : QObject(parent), m_config(std::move(config)) {
+    detectMonitors();
+    connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenChanged, this, &WallpaperDaemon::onFullscreenChanged);
+    connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::detectMonitors);
+    m_hyprlandIpc.start();
+    setStatus("ready");
+}
+
+void WallpaperDaemon::setStatus(const QString& s) {
+    if (m_status == s) return;
+    m_status = s;
+    Logger::info("daemon", s);
+    emit statusChanged(m_status);
+}
+
+MonitorSlot* WallpaperDaemon::slotFor(const QString& output) {
+    auto it = m_slots.find(output);
+    if (it == m_slots.end()) {
+        auto slot = std::make_unique<MonitorSlot>();
+        slot->output = output;
+        slot->process = std::make_unique<WallpaperProcess>(EngineBackend(m_config), this);
+        auto [ins, _] = m_slots.emplace(output, std::move(slot));
+        it = ins;
+    }
+    return it->second.get();
+}
+
+void WallpaperDaemon::saveConfig() {
+    Config::save(m_config);
+}
+
+void WallpaperDaemon::recordHistory(const QString& path) {
+    if (path.isEmpty()) return;
+    m_config.history.removeAll(path);
+    m_config.history.prepend(path);
+    while (m_config.history.size() > AppConfig::kMaxHistory) m_config.history.removeLast();
+    emit historyChanged(m_config.history);
+}
+
+bool WallpaperDaemon::scanLibrary() {
+    setStatus("scanning Steam Workshop library...");
+    SteamLibraryScanner scanner(m_config.workshopRoots);
+    m_wallpapers = scanner.scan();
+    setStatus(QString("found %1 wallpaper(s)").arg(m_wallpapers.size()));
+    emit wallpapersChanged();
+    return true;
+}
+
+QStringList WallpaperDaemon::detectMonitors() {
+    const auto mons = MonitorManager::detect();
+    QStringList names;
+    for (const auto& m : mons) names.push_back(m.name);
+    if (names != m_monitorNames) {
+        m_monitorNames = names;
+        emit monitorsChanged();
+    }
+    if (m_monitorNames.isEmpty()) {
+        Logger::warn("daemon", "no outputs detected; use manual output name or window mode");
+    } else {
+        Logger::info("daemon", "outputs: " + m_monitorNames.join(", "));
+    }
+    return m_monitorNames;
+}
+
+bool WallpaperDaemon::loadProperties(const QString& wallpaperPath) {
+    m_currentPropertiesWallpaper = wallpaperPath;
+    const QDir dir(wallpaperPath);
+    const QString projectFile = dir.filePath("project.json");
+    WallpaperProperties props;
+    if (!QFileInfo::exists(projectFile) || !props.loadProject(projectFile)) {
+        m_propertyModel.setDefinitions({}, {});
+        return false;
+    }
+    m_propertyModel.setDefinitions(props.all(), m_config.wallpaperProperties.value(wallpaperPath));
+    return true;
+}
+
+bool WallpaperDaemon::setProperty(const QString& key, const QString& value) {
+    if (m_currentPropertiesWallpaper.isEmpty() || key.isEmpty()) return false;
+    if (!m_propertyModel.setValueByKey(key, value)) return false;
+    QVariantMap overrides = m_config.wallpaperProperties.value(m_currentPropertiesWallpaper);
+    overrides.insert(key, value);
+    m_config.wallpaperProperties.insert(m_currentPropertiesWallpaper, overrides);
+    saveConfig();
+    return true;
+}
+
+QVariantMap WallpaperDaemon::currentProperties() const {
+    if (m_currentPropertiesWallpaper.isEmpty()) return {};
+    QVariantMap all = m_config.wallpaperProperties.value(m_currentPropertiesWallpaper);
+    for (int i = 0; i < m_propertyModel.rowCount(); ++i) {
+        const QString key = m_propertyModel.keyAt(i);
+        if (!all.contains(key)) all.insert(key, m_propertyModel.valueAt(i));
+    }
+    return all;
+}
+
+QVariantMap WallpaperDaemon::settings() const {
+    QVariantMap s;
+    s["engineBinary"] = m_config.engineBinary;
+    s["assetsDir"] = m_config.assetsDir;
+    s["workshopRoots"] = m_config.workshopRoots.join('\n');
+    s["scalingMode"] = m_config.scalingMode;
+    s["fpsLimit"] = m_config.fpsLimit;
+    s["volume"] = m_config.volume;
+    s["muted"] = m_config.muted;
+    s["noAudioProcessing"] = m_config.noAudioProcessing;
+    s["pauseOnFullscreen"] = m_config.pauseOnFullscreen;
+    s["transition"] = m_config.transition;
+    s["transitionDurationMs"] = m_config.transitionDurationMs;
+    s["transitionMode"] = m_config.transitionMode;
+    return s;
+}
+
+bool WallpaperDaemon::updateSettings(const QVariantMap& patch) {
+    if (patch.contains("engineBinary")) {
+        const QString v = patch.value("engineBinary").toString().trimmed();
+        if (!v.isEmpty()) m_config.engineBinary = v;
+    }
+    if (patch.contains("assetsDir")) m_config.assetsDir = patch.value("assetsDir").toString().trimmed();
+    if (patch.contains("workshopRoots")) {
+        QStringList roots;
+        const auto raw = patch.value("workshopRoots").toString().split(QRegularExpression("[\n,]"),
+                                                                       Qt::SkipEmptyParts);
+        for (const auto& r : raw) {
+            const QString t = r.trimmed();
+            if (!t.isEmpty()) roots.push_back(t);
+        }
+        if (!roots.isEmpty()) m_config.workshopRoots = roots;
+    }
+    if (patch.contains("scalingMode")) {
+        const QString v = patch.value("scalingMode").toString();
+        if (v == "default" || v == "fit" || v == "fill" || v == "stretch") m_config.scalingMode = v;
+    }
+    if (patch.contains("fpsLimit")) m_config.fpsLimit = qBound(0, patch.value("fpsLimit").toInt(), 240);
+    if (patch.contains("volume")) m_config.volume = qBound(0, patch.value("volume").toInt(), 100);
+    if (patch.contains("muted")) m_config.muted = patch.value("muted").toBool();
+    if (patch.contains("noAudioProcessing")) m_config.noAudioProcessing = patch.value("noAudioProcessing").toBool();
+    if (patch.contains("pauseOnFullscreen")) {
+        m_config.pauseOnFullscreen = patch.value("pauseOnFullscreen").toBool();
+        if (!m_config.pauseOnFullscreen && m_paused) setPaused(false);
+    }
+    if (patch.contains("transition")) {
+        const QString v = patch.value("transition").toString().trimmed();
+        if (!v.isEmpty()) m_config.transition = v;
+    }
+    if (patch.contains("transitionDurationMs")) {
+        m_config.transitionDurationMs = qBound(0, patch.value("transitionDurationMs").toInt(), 10000);
+    }
+    if (patch.contains("transitionMode")) {
+        const QString v = patch.value("transitionMode").toString();
+        if (v == "freeze" || v == "continue") m_config.transitionMode = v;
+    }
+
+    for (auto& [_, slot] : m_slots) {
+        if (slot->process) slot->process->setBackend(EngineBackend(m_config));
+    }
+    saveConfig();
+    emit settingsChanged();
+    setStatus("settings saved");
+    return true;
+}
+
+void WallpaperDaemon::toggleFavorite(const QString& path) {
+    if (path.isEmpty()) return;
+    if (m_config.favorites.contains(path)) m_config.favorites.removeAll(path);
+    else m_config.favorites.append(path);
+    saveConfig();
+    emit favoritesChanged(m_config.favorites);
+}
+
+bool WallpaperDaemon::clearHistory() {
+    m_config.history.clear();
+    saveConfig();
+    emit historyChanged(m_config.history);
+    return true;
+}
+
+bool WallpaperDaemon::setPaused(bool paused) {
+    if (paused == m_paused) return true;
+    m_paused = paused;
+    bool ok = true;
+    for (auto& [_, slot] : m_slots) {
+        if (slot->process && slot->process->isRunning()) {
+            ok = slot->process->setPaused(paused) && ok;
+        }
+    }
+    emit pausedChanged(m_paused);
+    setStatus(paused ? "paused (fullscreen)" : "resumed");
+    return ok;
+}
+
+void WallpaperDaemon::onFullscreenChanged(bool fullscreen) {
+    if (!m_config.pauseOnFullscreen) return;
+    setPaused(fullscreen);
+}
+
+bool WallpaperDaemon::refreshFullscreenState() const {
+    return m_hyprlandIpc.isConnected() && m_config.pauseOnFullscreen;
+}
+
+bool WallpaperDaemon::applyToAll(const QString& wallpaperPath) {
+    if (m_monitorNames.isEmpty()) detectMonitors();
+    if (m_monitorNames.isEmpty()) {
+        emit error("no monitors detected");
+        return false;
+    }
+    bool ok = true;
+    for (const auto& out : m_monitorNames) ok = applyWallpaper(wallpaperPath, out) && ok;
+    return ok;
+}
+
+bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString& screenRoot) {
+    if (wallpaperPath.isEmpty()) {
+        emit error("wallpaper path is empty");
+        return false;
+    }
+    if (!QFileInfo::exists(wallpaperPath)) {
+        const QString msg = "wallpaper path does not exist: " + wallpaperPath;
+        setStatus(msg);
+        emit error(msg);
+        return false;
+    }
+
+    MonitorSlot* slot = slotFor(screenRoot);
+    LaunchOptions opt;
+    opt.wallpaperPath = wallpaperPath;
+    opt.screenRoot = screenRoot;
+    opt.layer = "background";
+    opt.scaling = m_config.scalingMode;
+    opt.fps = m_config.fpsLimit;
+    opt.volume = m_config.volume;
+    opt.muted = m_config.muted;
+    opt.noAudioProcessing = m_config.noAudioProcessing;
+    opt.audioDevice = QString();
+    opt.transition = m_config.transition;
+    opt.transitionDurationMs = m_config.transitionDurationMs;
+    opt.transitionMode = m_config.transitionMode;
+    opt.properties = currentProperties();
+
+    QString err;
+    setStatus(QString("applying %1 on %2").arg(QFileInfo(wallpaperPath).fileName(), screenRoot.isEmpty() ? "window" : screenRoot));
+    const bool ok = slot->process->apply(opt, &err);
+    if (!ok) {
+        setStatus("apply failed: " + err);
+        emit error(err);
+        return false;
+    }
+    slot->currentWallpaper = wallpaperPath;
+    m_config.defaultWallpaper = wallpaperPath;
+    if (!screenRoot.isEmpty()) {
+        MonitorConfig mc = m_config.monitors.value(screenRoot);
+        mc.wallpaper = wallpaperPath;
+        mc.scaling = opt.scaling;
+        mc.fps = opt.fps;
+        mc.volume = opt.volume;
+        mc.muted = opt.muted;
+        m_config.monitors.insert(screenRoot, mc);
+    }
+    recordHistory(wallpaperPath);
+    saveConfig();
+    setStatus(QString("active on %1: %2").arg(screenRoot.isEmpty() ? "window" : screenRoot, QFileInfo(wallpaperPath).fileName()));
+    return true;
+}
+
+bool WallpaperDaemon::restoreSaved() {
+    if (m_monitorNames.isEmpty()) detectMonitors();
+    if (m_monitorNames.isEmpty()) return false;
+    bool any = false;
+    bool ok = true;
+    for (const auto& out : m_monitorNames) {
+        const QString wp = m_config.monitors.value(out).wallpaper;
+        if (wp.isEmpty() || !QFileInfo::exists(wp)) continue;
+        any = true;
+        ok = applyWallpaper(wp, out) && ok;
+    }
+    if (!any) {
+        Logger::info("daemon", "no saved per-monitor wallpapers to restore");
+    }
+    return ok;
+}
+
+bool WallpaperDaemon::stopWallpaper(const QString& screenRoot) {
+    MonitorSlot* slot = slotFor(screenRoot);
+    if (!slot->process) return true;
+    slot->process->stop();
+    slot->currentWallpaper.clear();
+    setStatus(QString("stopped %1").arg(screenRoot.isEmpty() ? "window" : screenRoot));
+    return true;
+}
+
+void WallpaperDaemon::reloadConfig() {
+    m_config = Config::load();
+    if (!m_currentPropertiesWallpaper.isEmpty()) loadProperties(m_currentPropertiesWallpaper);
+    for (auto& [_, slot] : m_slots) {
+        if (slot->process) slot->process->setBackend(EngineBackend(m_config));
+    }
+    emit settingsChanged();
+    emit favoritesChanged(m_config.favorites);
+    emit historyChanged(m_config.history);
+    setStatus("config reloaded");
+}
+
+QString WallpaperDaemon::engineBinary() const { return m_config.engineBinary; }
+
+} // namespace lwe

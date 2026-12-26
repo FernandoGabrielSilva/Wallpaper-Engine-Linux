@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.20)
+project(linux-wallpaper-engine-app VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network)
+
+qt_policy(SET QTP0001 NEW)
+
+add_library(lwe_core STATIC
+    src/core/Logger.cpp
+    src/core/Paths.cpp
+    src/core/Config.cpp
+    src/core/Monitor.cpp
+    src/core/HyprlandIpc.cpp
+    src/core/WallpaperProject.cpp
+    src/core/WallpaperProperties.cpp
+    src/steam/SteamLibraryScanner.cpp
+    src/backend/ControlClient.cpp
+    src/backend/EngineBackend.cpp
+    src/backend/WallpaperProcess.cpp
+    src/daemon/WallpaperDaemon.cpp
+    src/app/WallpaperModel.cpp
+    src/app/PropertyModel.cpp
+)
+target_include_directories(lwe_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
+
+qt_add_executable(linux-wallpaper-engine
+    src/app/main.cpp
+)
+qt_add_qml_module(linux-wallpaper-engine
+    URI LinuxWallpaperEngine
+    VERSION 1.0
+    QML_FILES
+        src/app/Main.qml
+    RESOURCES
+        src/app/star.png
+)
+target_link_libraries(linux-wallpaper-engine PRIVATE lwe_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+
+enable_testing()
+find_package(Qt6 REQUIRED COMPONENTS Test)
+add_executable(lwe_tests tests/CoreTests.cpp)
+target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
+add_test(NAME core COMMAND lwe_tests)
+
+install(TARGETS linux-wallpaper-engine RUNTIME DESTINATION bin)

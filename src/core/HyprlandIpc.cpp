@@ -1,0 +1,100 @@
+#include "core/HyprlandIpc.h"
+#include "core/Logger.h"
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+
+namespace lwe {
+
+HyprlandIpc::HyprlandIpc(QObject* parent) : QObject(parent) {
+    connect(&m_socket, &QLocalSocket::readyRead, this, &HyprlandIpc::readEvents);
+    connect(&m_socket, &QLocalSocket::errorOccurred, this, [](QLocalSocket::LocalSocketError error) {
+        if (error != QLocalSocket::ConnectionRefusedError && error != QLocalSocket::SocketNotFoundError) {
+            Logger::warn("hyprland", "event socket error: " + QString::number(static_cast<int>(error)));
+        }
+    });
+    connect(&m_activeWindowProc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this, &HyprlandIpc::onActiveWindowFinished);
+}
+
+QString HyprlandIpc::socketPath() {
+    const QByteArray sig = qgetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (sig.isEmpty()) return {};
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty()) return {};
+    return runtime + "/hypr/" + QString::fromUtf8(sig) + "/.socket2.sock";
+}
+
+bool HyprlandIpc::isAvailable() {
+    const QString path = socketPath();
+    return !path.isEmpty() && QFileInfo::exists(path);
+}
+
+void HyprlandIpc::start() {
+    if (!isAvailable()) {
+        Logger::info("hyprland", "event socket unavailable; fullscreen pause/autorestore disabled");
+        return;
+    }
+    if (m_socket.state() != QLocalSocket::UnconnectedState) return;
+    m_socket.connectToServer(socketPath(), QIODevice::ReadOnly);
+    if (m_socket.waitForConnected(1000)) {
+        Logger::info("hyprland", "connected to event socket");
+        refreshActiveWindow();
+    } else {
+        Logger::warn("hyprland", "could not connect to event socket: " + m_socket.errorString());
+    }
+}
+
+void HyprlandIpc::stop() {
+    if (m_socket.state() != QLocalSocket::UnconnectedState) m_socket.disconnectFromServer();
+    if (m_activeWindowProc.state() != QProcess::NotRunning) m_activeWindowProc.kill();
+}
+
+bool HyprlandIpc::isConnected() const {
+    return m_socket.state() == QLocalSocket::ConnectedState;
+}
+
+void HyprlandIpc::setFullscreen(bool value) {
+    if (m_fullscreen == value) return;
+    m_fullscreen = value;
+    Logger::info("hyprland", value ? "fullscreen active" : "fullscreen inactive");
+    emit fullscreenChanged(value);
+}
+
+void HyprlandIpc::readEvents() {
+    m_buffer += m_socket.readAll();
+    int idx;
+    while ((idx = m_buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = m_buffer.left(idx);
+        m_buffer.remove(0, idx + 1);
+        const int sep = line.indexOf(">>");
+        if (sep < 0) continue;
+        const QString event = QString::fromUtf8(line.left(sep));
+        const QString data = QString::fromUtf8(line.mid(sep + 2));
+        if (event == QLatin1String("fullscreen")) {
+            setFullscreen(data.trimmed() != "0");
+        } else if (event == QLatin1String("activewindow") || event == QLatin1String("activewindowv2")) {
+            emit activeWindowChanged(data.section(',', 0, 0));
+            refreshActiveWindow();
+        } else if (event == QLatin1String("monitoradded") || event == QLatin1String("monitorremoved")) {
+            Logger::info("hyprland", "monitor topology changed: " + event + " " + data);
+            emit monitorsChanged();
+        }
+    }
+}
+
+void HyprlandIpc::refreshActiveWindow() {
+    if (m_activeWindowProc.state() != QProcess::NotRunning) return;
+    m_activeWindowProc.start("hyprctl", {"activewindow", "-j"});
+}
+
+void HyprlandIpc::onActiveWindowFinished(int exitCode, QProcess::ExitStatus status) {
+    if (exitCode != 0 || status != QProcess::NormalExit) return;
+    const auto doc = QJsonDocument::fromJson(m_activeWindowProc.readAllStandardOutput());
+    if (!doc.isObject()) return;
+    const QJsonObject o = doc.object();
+    setFullscreen(o.value("fullscreen").toInt(0) != 0);
+}
+
+} // namespace lwe

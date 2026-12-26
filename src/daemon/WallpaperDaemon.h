@@ -1,0 +1,92 @@
+#pragma once
+#include "app/PropertyModel.h"
+#include "backend/WallpaperProcess.h"
+#include "core/Config.h"
+#include "core/HyprlandIpc.h"
+#include "core/Monitor.h"
+#include "core/WallpaperProject.h"
+#include "core/WallpaperProperties.h"
+#include <QObject>
+#include <QStringList>
+#include <map>
+#include <memory>
+
+namespace lwe {
+
+struct MonitorSlot {
+    QString output;          // e.g. DP-1, HDMI-A-1; empty = window
+    QString currentWallpaper;
+    std::unique_ptr<WallpaperProcess> process;
+};
+
+class WallpaperDaemon : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(int wallpaperCount READ wallpaperCount NOTIFY wallpapersChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QStringList monitors READ monitors NOTIFY monitorsChanged)
+    Q_PROPERTY(PropertyModel* properties READ properties CONSTANT)
+    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
+    Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
+public:
+    explicit WallpaperDaemon(AppConfig config, QObject* parent = nullptr);
+
+    Q_INVOKABLE bool scanLibrary();
+    Q_INVOKABLE QStringList detectMonitors();
+    Q_INVOKABLE bool loadProperties(const QString& wallpaperPath);
+    Q_INVOKABLE bool setProperty(const QString& key, const QString& value);
+    Q_INVOKABLE QVariantMap currentProperties() const;
+    Q_INVOKABLE bool applyWallpaper(const QString& wallpaperPath, const QString& screenRoot = QString());
+    Q_INVOKABLE bool applyToAll(const QString& wallpaperPath);
+    Q_INVOKABLE bool stopWallpaper(const QString& screenRoot = QString());
+    Q_INVOKABLE bool restoreSaved();
+    Q_INVOKABLE void reloadConfig();
+    Q_INVOKABLE QString engineBinary() const;
+
+    Q_INVOKABLE bool updateSettings(const QVariantMap& patch);
+    Q_INVOKABLE void toggleFavorite(const QString& path);
+    Q_INVOKABLE bool clearHistory();
+    Q_INVOKABLE bool setPaused(bool paused);
+    Q_INVOKABLE bool refreshFullscreenState() const;
+
+    int wallpaperCount() const { return m_wallpapers.size(); }
+    QString status() const { return m_status; }
+    QStringList monitors() const { return m_monitorNames; }
+    PropertyModel* properties() { return &m_propertyModel; }
+    QVariantMap settings() const;
+    QStringList favorites() const { return m_config.favorites; }
+    QStringList history() const { return m_config.history; }
+    bool paused() const { return m_paused; }
+    const QVector<WallpaperProject>& wallpapers() const { return m_wallpapers; }
+    const AppConfig& config() const { return m_config; }
+
+signals:
+    void wallpapersChanged();
+    void monitorsChanged();
+    void statusChanged(const QString& status);
+    void error(const QString& message);
+    void settingsChanged();
+    void favoritesChanged(const QStringList& favorites);
+    void historyChanged(const QStringList& history);
+    void pausedChanged(bool paused);
+
+private:
+    void setStatus(const QString& s);
+    MonitorSlot* slotFor(const QString& output);
+    void recordHistory(const QString& path);
+    void saveConfig();
+    void onFullscreenChanged(bool fullscreen);
+
+    AppConfig m_config;
+    QVector<WallpaperProject> m_wallpapers;
+    std::map<QString, std::unique_ptr<MonitorSlot>> m_slots; // key = output name (or "" for window)
+    QStringList m_monitorNames;
+    QString m_currentPropertiesWallpaper;
+    PropertyModel m_propertyModel;
+    HyprlandIpc m_hyprlandIpc;
+    QString m_status;
+    bool m_paused = false;
+};
+
+} // namespace lwe
