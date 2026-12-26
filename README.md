@@ -33,6 +33,8 @@ Dependências: Qt 6 (Core/Gui/Qml/Quick/QuickControls2/Network/Test), CMake, com
 ./build/linux-wallpaper-engine --autostart          # restaura wallpapers salvos por monitor
 ./build/linux-wallpaper-engine --headless --autostart  # daemon sem janela
 ./build/linux-wallpaper-engine --apply /caminho/do/wallpaper --output HDMI-A-1
+./build/linux-wallpaper-engine --doctor          # verifica motor, Workshop e integração Hyprland
+./build/linux-wallpaper-engine --list-monitors   # lista outputs detectados
 ```
 
 Sem `--output`, `--apply` abre em janela (não altera o desktop).

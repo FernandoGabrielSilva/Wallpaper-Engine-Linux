@@ -1,16 +1,22 @@
 #include "app/WallpaperModel.h"
 #include "core/Config.h"
+#include "core/HyprlandIpc.h"
 #include "core/Logger.h"
+#include "core/Monitor.h"
 #include "core/Paths.h"
 #include "daemon/WallpaperDaemon.h"
 
 #include <QCommandLineParser>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QStandardPaths>
 
 #include <QtGlobal>
+#include <cstdio>
 
 using namespace lwe;
 
@@ -24,6 +30,47 @@ static void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, cons
     case QtFatalMsg: Logger::error("qt", text); break;
     }
     if (type == QtFatalMsg) abort();
+}
+
+static int runDiagnostics(const AppConfig& cfg) {
+    int issues = 0;
+    auto check = [&](bool ok, const QString& label, const QString& detail) {
+        fprintf(stdout, "[%s] %s: %s\n", ok ? "OK" : "FAIL", label.toUtf8().constData(),
+                detail.toUtf8().constData());
+        if (!ok) ++issues;
+    };
+    auto warn = [](bool ok, const QString& label, const QString& detail) {
+        fprintf(stdout, "[%s] %s: %s\n", ok ? "OK" : "WARN", label.toUtf8().constData(),
+                detail.toUtf8().constData());
+    };
+
+    const QFileInfo engine(cfg.engineBinary);
+    check(engine.exists() && engine.isExecutable(), "engine binary", cfg.engineBinary);
+    const QString assets = cfg.assetsDir.isEmpty()
+        ? QDir::homePath() + "/.local/share/Steam/steamapps/common/wallpaper_engine/assets"
+        : cfg.assetsDir;
+    check(QFileInfo::exists(assets), "assets dir", assets);
+
+    int validRoots = 0;
+    for (const auto& root : cfg.workshopRoots) {
+        const bool exists = QFileInfo::exists(root);
+        if (exists) ++validRoots;
+        warn(exists, "workshop root", root);
+    }
+    check(validRoots > 0, "workshop available", QString::number(validRoots) + " root(s)");
+    check(QFileInfo::exists(Paths::controlSocketDir()) ||
+              QDir().mkpath(Paths::controlSocketDir()),
+          "control socket dir", Paths::controlSocketDir());
+    const QString configFile = Paths::configFile();
+    const QFileInfo configInfo(configFile);
+    check(!configInfo.exists() || configInfo.isWritable(), "config file", configFile);
+    check(!qgetenv("WAYLAND_DISPLAY").isEmpty(), "WAYLAND_DISPLAY",
+          qgetenv("WAYLAND_DISPLAY").isEmpty() ? "unset" : QString::fromUtf8(qgetenv("WAYLAND_DISPLAY")));
+    check(HyprlandIpc::isAvailable(), "Hyprland event socket",
+          HyprlandIpc::isAvailable() ? HyprlandIpc::socketPath() : "unavailable (fullscreen pause disabled)");
+
+    fprintf(stdout, "%d issue(s) found\n", issues);
+    return issues == 0 ? 0 : 1;
 }
 
 int main(int argc, char* argv[]) {
@@ -43,11 +90,15 @@ int main(int argc, char* argv[]) {
     QCommandLineOption configOpt({"c", "config"}, "Path to config.json", "path");
     QCommandLineOption applyOpt("apply", "Apply a wallpaper path at startup", "path");
     QCommandLineOption outputOpt("output", "Output name for --apply (empty = window)", "output");
+    QCommandLineOption doctorOpt("doctor", "Check engine, Workshop and compositor integration, then exit");
+    QCommandLineOption listMonitorsOpt("list-monitors", "Print detected outputs and exit");
     parser.addOption(autostartOpt);
     parser.addOption(headlessOpt);
     parser.addOption(configOpt);
     parser.addOption(applyOpt);
     parser.addOption(outputOpt);
+    parser.addOption(doctorOpt);
+    parser.addOption(listMonitorsOpt);
     parser.process(app);
 
     if (parser.isSet(configOpt)) qputenv("LWE_CONFIG_FILE", parser.value(configOpt).toUtf8());
@@ -56,6 +107,14 @@ int main(int argc, char* argv[]) {
     Logger::setLevel(LogLevel::Info);
     Logger::info("app", "config: " + Paths::configFile());
     Logger::info("app", "engine binary: " + cfg.engineBinary);
+
+    if (parser.isSet(doctorOpt)) return runDiagnostics(cfg);
+    if (parser.isSet(listMonitorsOpt)) {
+        for (const auto& m : MonitorManager::detect()) {
+            fprintf(stdout, "%s\t%dx%d@%.0f Hz\n", m.name.toUtf8().constData(), m.width, m.height, m.refreshRate);
+        }
+        return 0;
+    }
 
     WallpaperDaemon daemon(cfg);
     WallpaperModel model;
