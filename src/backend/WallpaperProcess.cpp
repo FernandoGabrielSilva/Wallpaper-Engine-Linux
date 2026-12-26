@@ -11,6 +11,7 @@ WallpaperProcess::WallpaperProcess(EngineBackend backend, QObject* parent)
     m_process.setProcessChannelMode(QProcess::MergedChannels);
     connect(&m_process, &QProcess::started, this, [this]() {
         m_paused = false;
+        m_expectedStop = false;
         Logger::info("engine", "engine process started pid=" + QString::number(m_process.processId()));
         emit started();
     });
@@ -63,6 +64,7 @@ bool WallpaperProcess::apply(const LaunchOptions& opt, QString* error) {
     }
 
     const QStringList args = m_backend.buildArgs(opt);
+    m_expectedStop = false;
     Logger::info("engine", "starting: " + m_backend.binary() + " " + args.join(' '));
     m_process.setProgram(m_backend.binary());
     m_process.setArguments(args);
@@ -83,6 +85,7 @@ void WallpaperProcess::stop() {
         return;
     }
     if (m_paused) setPaused(false);
+    m_expectedStop = true;
     m_process.terminate();
     if (!m_process.waitForFinished(2000)) {
         Logger::warn("engine", "engine did not exit after terminate; killing");

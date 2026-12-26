@@ -48,6 +48,8 @@ QJsonObject Config::toJson(const AppConfig& cfg) {
     o["muted"] = cfg.muted;
     o["no_audio_processing"] = cfg.noAudioProcessing;
     o["pause_on_fullscreen"] = cfg.pauseOnFullscreen;
+    o["restore_on_hotplug"] = cfg.restoreOnHotplug;
+    o["auto_restart_engine"] = cfg.autoRestartEngine;
     o["transition"] = cfg.transition;
     o["transition_duration_ms"] = cfg.transitionDurationMs;
     o["transition_mode"] = cfg.transitionMode;
@@ -93,6 +95,8 @@ AppConfig Config::fromJson(const QJsonObject& o) {
     if (o.contains("muted")) c.muted = o.value("muted").toBool(c.muted);
     if (o.contains("no_audio_processing")) c.noAudioProcessing = o.value("no_audio_processing").toBool(c.noAudioProcessing);
     if (o.contains("pause_on_fullscreen")) c.pauseOnFullscreen = o.value("pause_on_fullscreen").toBool(c.pauseOnFullscreen);
+    if (o.contains("restore_on_hotplug")) c.restoreOnHotplug = o.value("restore_on_hotplug").toBool(c.restoreOnHotplug);
+    if (o.contains("auto_restart_engine")) c.autoRestartEngine = o.value("auto_restart_engine").toBool(c.autoRestartEngine);
     if (o.contains("transition")) c.transition = o.value("transition").toString(c.transition);
     if (o.contains("transition_duration_ms")) c.transitionDurationMs = o.value("transition_duration_ms").toInt(c.transitionDurationMs);
     if (o.contains("transition_mode")) c.transitionMode = o.value("transition_mode").toString(c.transitionMode);

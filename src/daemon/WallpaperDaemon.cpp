@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
+#include <QTimer>
 
 namespace lwe {
 
@@ -12,7 +14,7 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     : QObject(parent), m_config(std::move(config)) {
     detectMonitors();
     connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenChanged, this, &WallpaperDaemon::onFullscreenChanged);
-    connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::detectMonitors);
+    connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::handleMonitorTopologyChange);
     m_hyprlandIpc.start();
     setStatus("ready");
 }
@@ -30,6 +32,8 @@ MonitorSlot* WallpaperDaemon::slotFor(const QString& output) {
         auto slot = std::make_unique<MonitorSlot>();
         slot->output = output;
         slot->process = std::make_unique<WallpaperProcess>(EngineBackend(m_config), this);
+        connect(slot->process.get(), &WallpaperProcess::stopped, this,
+                [this, output](int code) { onEngineStopped(output, code); });
         auto [ins, _] = m_slots.emplace(output, std::move(slot));
         it = ins;
     }
@@ -117,6 +121,8 @@ QVariantMap WallpaperDaemon::settings() const {
     s["muted"] = m_config.muted;
     s["noAudioProcessing"] = m_config.noAudioProcessing;
     s["pauseOnFullscreen"] = m_config.pauseOnFullscreen;
+    s["restoreOnHotplug"] = m_config.restoreOnHotplug;
+    s["autoRestartEngine"] = m_config.autoRestartEngine;
     s["transition"] = m_config.transition;
     s["transitionDurationMs"] = m_config.transitionDurationMs;
     s["transitionMode"] = m_config.transitionMode;
@@ -151,6 +157,8 @@ bool WallpaperDaemon::updateSettings(const QVariantMap& patch) {
         m_config.pauseOnFullscreen = patch.value("pauseOnFullscreen").toBool();
         if (!m_config.pauseOnFullscreen && m_paused) setPaused(false);
     }
+    if (patch.contains("restoreOnHotplug")) m_config.restoreOnHotplug = patch.value("restoreOnHotplug").toBool();
+    if (patch.contains("autoRestartEngine")) m_config.autoRestartEngine = patch.value("autoRestartEngine").toBool();
     if (patch.contains("transition")) {
         const QString v = patch.value("transition").toString().trimmed();
         if (!v.isEmpty()) m_config.transition = v;
@@ -206,6 +214,53 @@ void WallpaperDaemon::onFullscreenChanged(bool fullscreen) {
     setPaused(fullscreen);
 }
 
+void WallpaperDaemon::handleMonitorTopologyChange() {
+    const QStringList before = m_monitorNames;
+    const QStringList after = detectMonitors();
+    if (!m_config.restoreOnHotplug) return;
+
+    const QSet<QString> beforeSet(before.begin(), before.end());
+    const QSet<QString> afterSet(after.begin(), after.end());
+    for (const auto& out : beforeSet) {
+        if (!afterSet.contains(out)) {
+            Logger::info("daemon", "output removed: " + out + "; stopping slot");
+            stopWallpaper(out);
+            m_slots.erase(out);
+        }
+    }
+    for (const auto& out : after) {
+        if (beforeSet.contains(out)) continue;
+        const QString wp = m_config.monitors.value(out).wallpaper;
+        if (wp.isEmpty() || !QFileInfo::exists(wp)) continue;
+        Logger::info("daemon", "output added: " + out + "; restoring saved wallpaper");
+        applyWallpaper(wp, out);
+    }
+}
+
+void WallpaperDaemon::onEngineStopped(const QString& output, int exitCode) {
+    auto it = m_slots.find(output);
+    if (it == m_slots.end()) return;
+    MonitorSlot* slot = it->second.get();
+    if (slot->process->wasExpectedStop() || exitCode == 0) {
+        slot->restartAttempts = 0;
+        return;
+    }
+    if (!m_config.autoRestartEngine || slot->currentWallpaper.isEmpty()) return;
+    if (slot->restartAttempts >= 3) {
+        Logger::warn("daemon", "giving up on restarting engine for " + output + " after 3 attempts");
+        return;
+    }
+    ++slot->restartAttempts;
+    Logger::warn("daemon", QString("engine on %1 exited with code %2; restarting in 2s").arg(output).arg(exitCode));
+    QTimer::singleShot(2000, this, [this, output]() {
+        auto slotIt = m_slots.find(output);
+        if (slotIt == m_slots.end()) return;
+        const QString wp = slotIt->second->currentWallpaper;
+        if (wp.isEmpty() || !QFileInfo::exists(wp) || slotIt->second->process->isRunning()) return;
+        applyWallpaper(wp, output);
+    });
+}
+
 bool WallpaperDaemon::refreshFullscreenState() const {
     return m_hyprlandIpc.isConnected() && m_config.pauseOnFullscreen;
 }
@@ -258,6 +313,7 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
         return false;
     }
     if (m_paused && slot->process->ownsProcess()) slot->process->setPaused(true);
+    slot->restartAttempts = 0;
     slot->currentWallpaper = wallpaperPath;
     m_config.defaultWallpaper = wallpaperPath;
     if (!screenRoot.isEmpty()) {

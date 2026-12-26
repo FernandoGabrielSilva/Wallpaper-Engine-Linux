@@ -8,7 +8,10 @@
 namespace lwe {
 
 HyprlandIpc::HyprlandIpc(QObject* parent) : QObject(parent) {
+    m_reconnectTimer.setInterval(2000);
+    connect(&m_reconnectTimer, &QTimer::timeout, this, &HyprlandIpc::start);
     connect(&m_socket, &QLocalSocket::readyRead, this, &HyprlandIpc::readEvents);
+    connect(&m_socket, &QLocalSocket::disconnected, this, &HyprlandIpc::onDisconnected);
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [](QLocalSocket::LocalSocketError error) {
         if (error != QLocalSocket::ConnectionRefusedError && error != QLocalSocket::ServerNotFoundError) {
             Logger::warn("hyprland", "event socket error: " + QString::number(static_cast<int>(error)));
@@ -32,27 +35,47 @@ bool HyprlandIpc::isAvailable() {
 }
 
 void HyprlandIpc::start() {
+    m_manualStop = false;
     if (!isAvailable()) {
-        Logger::info("hyprland", "event socket unavailable; fullscreen pause/autorestore disabled");
+        if (!m_warnedUnavailable) {
+            Logger::info("hyprland", "event socket unavailable; fullscreen pause/autorestore disabled");
+            m_warnedUnavailable = true;
+        }
+        m_reconnectTimer.start();
         return;
     }
+    m_warnedUnavailable = false;
     if (m_socket.state() != QLocalSocket::UnconnectedState) return;
     m_socket.connectToServer(socketPath(), QIODevice::ReadOnly);
     if (m_socket.waitForConnected(1000)) {
+        m_reconnectTimer.stop();
         Logger::info("hyprland", "connected to event socket");
         refreshActiveWindow();
     } else {
         Logger::warn("hyprland", "could not connect to event socket: " + m_socket.errorString());
+        m_reconnectTimer.start();
     }
 }
 
 void HyprlandIpc::stop() {
+    m_manualStop = true;
+    m_reconnectTimer.stop();
     if (m_socket.state() != QLocalSocket::UnconnectedState) m_socket.disconnectFromServer();
     if (m_activeWindowProc.state() != QProcess::NotRunning) m_activeWindowProc.kill();
 }
 
 bool HyprlandIpc::isConnected() const {
     return m_socket.state() == QLocalSocket::ConnectedState;
+}
+
+void HyprlandIpc::onDisconnected() {
+    m_buffer.clear();
+    setFullscreen(false);
+    if (!m_manualStop) {
+        Logger::warn("hyprland", "event socket disconnected; retrying");
+        m_reconnectTimer.start();
+        emit monitorsChanged();
+    }
 }
 
 void HyprlandIpc::setFullscreen(bool value) {

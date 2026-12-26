@@ -62,6 +62,9 @@ private slots:
         cfg.fpsLimit = 45;
         cfg.monitors.insert("HDMI-A-1", lwe::MonitorConfig{"path", "fit", 30, 80, false});
         cfg.wallpaperProperties.insert("/tmp/wp", QVariantMap{{"a", "0.5"}});
+        cfg.pauseOnFullscreen = true;
+        cfg.autoRestartEngine = true;
+        cfg.restoreOnHotplug = false;
         cfg.favorites.append("/tmp/fav");
         cfg.history.append("/tmp/hist");
         QVERIFY(lwe::Config::save(cfg, dir.filePath("cfg.json")));
@@ -71,6 +74,9 @@ private slots:
         QCOMPARE(loaded.wallpaperProperties.value("/tmp/wp").value("a").toString(), QString("0.5"));
         QCOMPARE(loaded.favorites, QStringList{"/tmp/fav"});
         QCOMPARE(loaded.history, QStringList{"/tmp/hist"});
+        QVERIFY(loaded.pauseOnFullscreen);
+        QVERIFY(loaded.autoRestartEngine);
+        QVERIFY(!loaded.restoreOnHotplug);
     }
 
     void scannerFindsValidProject() {
@@ -128,6 +134,8 @@ private slots:
             {"volume", -5},
             {"scalingMode", "invalid"},
             {"pauseOnFullscreen", true},
+            {"autoRestartEngine", true},
+            {"restoreOnHotplug", false},
             {"transitionMode", "continue"},
             {"workshopRoots", "/tmp/roots\n/tmp/roots2"}
         }));
@@ -135,6 +143,8 @@ private slots:
         QCOMPARE(daemon.config().volume, 0);
         QCOMPARE(daemon.config().scalingMode, QString("fit"));
         QVERIFY(daemon.config().pauseOnFullscreen);
+        QVERIFY(daemon.config().autoRestartEngine);
+        QVERIFY(!daemon.config().restoreOnHotplug);
         QCOMPARE(daemon.config().transitionMode, QString("continue"));
         const QStringList expectedRoots{"/tmp/roots", "/tmp/roots2"};
         QCOMPARE(daemon.config().workshopRoots, expectedRoots);

@@ -24,7 +24,9 @@ struct AppConfig {
     int volume = 100;
     bool muted = false;
     bool noAudioProcessing = false;
-    bool pauseOnFullscreen = false; // planned
+    bool pauseOnFullscreen = false;
+    bool restoreOnHotplug = true;
+    bool autoRestartEngine = false;
     QString transition = "fade";
     int transitionDurationMs = 1000;
     QString transitionMode = "freeze";

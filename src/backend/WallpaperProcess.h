@@ -19,6 +19,7 @@ public:
     // External instances reached via handoff cannot be paused by the daemon.
     bool setPaused(bool paused);
     bool isPaused() const { return m_paused; }
+    bool wasExpectedStop() const { return m_expectedStop; }
     bool isRunning() const;
     bool ownsProcess() const { return m_process.state() != QProcess::NotRunning; }
     QString lastError() const { return m_lastError; }
@@ -34,6 +35,7 @@ private:
     QProcess m_process;
     QString m_lastError;
     bool m_paused = false;
+    bool m_expectedStop = false;
 };
 
 } // namespace lwe

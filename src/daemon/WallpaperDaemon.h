@@ -16,6 +16,7 @@ namespace lwe {
 struct MonitorSlot {
     QString output;          // e.g. DP-1, HDMI-A-1; empty = window
     QString currentWallpaper;
+    int restartAttempts = 0;
     std::unique_ptr<WallpaperProcess> process;
 };
 
@@ -77,6 +78,8 @@ private:
     void recordHistory(const QString& path);
     void saveConfig();
     void onFullscreenChanged(bool fullscreen);
+    void handleMonitorTopologyChange();
+    void onEngineStopped(const QString& output, int exitCode);
 
     AppConfig m_config;
     QVector<WallpaperProject> m_wallpapers;

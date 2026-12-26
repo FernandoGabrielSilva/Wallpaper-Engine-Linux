@@ -22,6 +22,8 @@ Dialog {
         muteSwitch.checked = !!s.muted
         noAudioSwitch.checked = !!s.noAudioProcessing
         pauseSwitch.checked = !!s.pauseOnFullscreen
+        hotplugSwitch.checked = s.restoreOnHotplug === undefined ? true : !!s.restoreOnHotplug
+        restartSwitch.checked = !!s.autoRestartEngine
         transitionField.text = s.transition || "fade"
         durationField.value = s.transitionDurationMs === undefined ? 1000 : s.transitionDurationMs
         modeCombo.currentIndex = modeCombo.indexOfValue(s.transitionMode || "freeze")
@@ -73,6 +75,14 @@ Dialog {
                     ToolTip.visible: hovered
                     ToolTip.text: "Requer Hyprland. Pausa apenas processos gerenciados pelo app; instâncias externas via handoff não podem ser pausadas."
                 }
+                Switch {
+                    id: hotplugSwitch
+                    text: "Restaurar/parar wallpapers em hotplug de monitores"
+                }
+                Switch {
+                    id: restartSwitch
+                    text: "Reiniciar automaticamente engine que travar (até 3 tentativas)"
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     Label { text: "Transição"; color: "#9aa4b2"; Layout.preferredWidth: 130 }
@@ -107,6 +117,8 @@ Dialog {
                         "muted": muteSwitch.checked,
                         "noAudioProcessing": noAudioSwitch.checked,
                         "pauseOnFullscreen": pauseSwitch.checked,
+                        "restoreOnHotplug": hotplugSwitch.checked,
+                        "autoRestartEngine": restartSwitch.checked,
                         "transition": transitionField.text.trim(),
                         "transitionDurationMs": durationField.value,
                         "transitionMode": modeCombo.currentText
