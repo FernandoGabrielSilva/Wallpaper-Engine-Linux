@@ -1,10 +1,12 @@
 [Unit]
 Description=Linux Wallpaper Engine - restore desktop wallpapers
 After=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
 Environment=LWE_AUTOSTART=1
+Environment=QT_QPA_PLATFORM=wayland
 ExecStart=%PREFIX%/bin/linux-wallpaper-engine
 Restart=on-failure
 RestartSec=3

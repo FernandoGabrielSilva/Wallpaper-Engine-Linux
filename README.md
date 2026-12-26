@@ -6,12 +6,13 @@ Aplicativo desktop para gerenciar e aplicar wallpapers compatíveis com Wallpape
 
 - GUI Qt 6 (Quick): biblioteca da Steam Workshop com busca, filtro por tipo, favoritos, histórico e preview.
 - Detecção de monitores via `hyprctl`, `wlr-randr`, `swaymsg` ou `xrandr`; seletor de output e "aplicar em todos".
-- Editor de propriedades lido de `project.json` (`general.properties`) com persistência por wallpaper e envio ao motor (`--set-property`/handoff).
-- Painel de configurações gerais (binário do motor, assets, raízes da Workshop, scaling, FPS, áudio, transições, pausa em fullscreen).
+- Editor de propriedades lido de `project.json` (`general.properties`): condições, cores, sliders, booleanos e combos, com persistência, envio ao motor e sincronização live (`--set-property`/handoff).
+- Painel de configurações gerais (binário do motor, assets, raízes da Workshop, scaling, FPS, áudio, transições, pausa, hotplug, restart).
 - Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado).
+- Hotplug de outputs, reconexão após restart do compositor e restart limitado do engine em caso de crash.
 - Daemon em processo: gerencia instâncias por output e faz handoff via socket de controle do motor (protocolo JSON compatível).
-- Scanner read-only da Steam Workshop (`.../steamapps/workshop/content/431960`).
-- Config em XDG (`~/.config/linux-wallpaper-engine/config.json`), sobrescrevível com `LWE_CONFIG_FILE`.
+- Scanner read-only da Steam Workshop, incluindo bibliotecas extras listadas em `libraryfolders.vdf`.
+- Config em XDG (`~/.config/linux-wallpaper-engine/config.json`), sobrescrevível com `LWE_CONFIG_FILE` ou `--config`.
 - Testes unitários (`ctest`).
 
 ## Build (CachyOS/Arch)
@@ -25,6 +26,36 @@ ctest --test-dir build --output-on-failure
 
 Dependências: Qt 6 (Core/Gui/Qml/Quick/QuickControls2/Network/Test), CMake, compilador C++20.
 
+## CLI
+
+```bash
+./build/linux-wallpaper-engine --help
+./build/linux-wallpaper-engine --autostart          # restaura wallpapers salvos por monitor
+./build/linux-wallpaper-engine --headless --autostart  # daemon sem janela
+./build/linux-wallpaper-engine --apply /caminho/do/wallpaper --output HDMI-A-1
+```
+
+Sem `--output`, `--apply` abre em janela (não altera o desktop).
+
+## Instalação / autostart
+
+Instalação para o usuário atual (sem tocar no motor-base ou Steam):
+
+```bash
+./install/install.sh --user --autostart
+```
+
+Ou via staging/PKGBUILD (Arch/CachyOS):
+
+```bash
+./install/install.sh --prefix /usr --destdir /tmp/lwe-stage
+cd install && makepkg -si
+```
+
+- `install/linux-wallpaper-engine.desktop`: entrada de aplicativo e opção de autostart XDG.
+- `install/linux-wallpaper-engine.service`: unidade `systemd --user` que inicia com `LWE_AUTOSTART=1` (o script substitui `%PREFIX%`).
+- `--autostart` habilita o serviço `systemd --user`; sem essa flag, nada é habilitado automaticamente.
+
 ## Backend de render
 
 Por padrão o app procura o binário em:
@@ -33,15 +64,8 @@ ou `linux-wallpaperengine` no `PATH`. Configure pelo painel de configurações o
 
 O projeto-base auditado fica em `/home/nandex/Aplicativos/linux-wallpaperengine-mpris` (não modificado).
 
-## Autostart
-
-Arquivos prontos (não instalados automaticamente):
-- `install/linux-wallpaper-engine.desktop` (XDG autostart)
-- `install/linux-wallpaper-engine.service` (systemd --user; defina `%PREFIX%` para o prefixo instalado)
-
-Com `LWE_AUTOSTART=1`, o app restaura os wallpapers salvos por monitor durante a inicialização.
-
 ## Limitações conhecidas
 - Pausa em fullscreen depende do Hyprland e só afeta processos iniciados pelo app (instâncias externas via handoff não têm comando de pausa no motor-base).
 - Detecção de outputs em sway/wlr-randr/xrandr foi implementada por parsers, mas validada apenas em testes unitários (ambiente local é Hyprland).
-- `condition`/`group` de propriedades e sincronização live sem reaplicar ainda não implementados.
+- Aplicação no desktop real (layer-shell) e pausa em fullscreen no desktop ainda não foram validadas com confirmação do usuário.
+- `condition`/`group` são avaliados para visibilidade no editor; paridade total de renderização scene/web/video depende do motor-base.

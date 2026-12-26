@@ -7,25 +7,25 @@
 
 ## Fase 2 - Fundação (concluída)
 - [x] Repo/app base Qt6 + CMake.
-- [x] Config/log/paths XDG (override `LWE_CONFIG_FILE` para testes).
-- [x] Scanner Steam Workshop read-only.
+- [x] Config/log/paths XDG (override `LWE_CONFIG_FILE`/`--config` para testes).
+- [x] Scanner Steam Workshop read-only (múltiplas bibliotecas via `libraryfolders.vdf`).
 - [x] Adaptador do motor + handoff por socket + spawn por output.
-- [x] UI mínima funcional (lista/preview/aplicar/parar).
+- [x] UI Qt Quick funcional (biblioteca/preview/aplicar/parar).
 
 ## Fase 3/4 - Monitores, biblioteca e configurações (concluída)
 - [x] Persistência de perfil por monitor (`monitors` no config.json).
 - [x] Detecção de outputs: Hyprland (`hyprctl`), `wlr-randr`, `swaymsg`, `xrandr`; selector "aplicar em todos".
-- [x] Leitura/edição de propriedades de `project.json` + persistência + repasse ao motor.
+- [x] Leitura/edição de propriedades de `project.json` + persistência + repasse ao motor (inclusive sincronização live via handoff).
+- [x] Avaliação de `condition`/`group`, editor de cores e exclusão de controles não editáveis.
 - [x] Busca, filtro por tipo, favoritos persistidos e histórico de recentes.
-- [x] Painel de configurações gerais (engine, assets, roots, scaling, FPS, áudio, transições, pausa).
+- [x] Painel de configurações gerais (engine, assets, raízes, scaling, FPS, áudio, transições, pausa, hotplug, restart).
 - [x] Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado).
-- [x] Templates de autostart (`.desktop`, `systemd --user`) + `LWE_AUTOSTART=1`.
-- [x] Testes unitários (protocolo, config, propriedades, parsers de monitor, settings).
+- [x] Hotplug de monitores, reconexão após restart do compositor e recuperação de crashes do engine.
+- [x] CLI (`--autostart`, `--headless`, `--config`, `--apply`, `--output`), templates e script de instalação + PKGBUILD.
 
 ## Próximas fases
-- [ ] Hotplug/restart do compositor com recuperação de outputs e reaplicação.
-- [ ] Paridade scene/web/video (limitações herdadas do motor-base).
-- [ ] Gerenciamento de múltiplas bibliotecas Steam (steamapps extras) e cache de metadados.
-- [ ] Editor de propriedades completo (`condition`/`group`, sincronização live sem reaplicar).
-- [ ] Pausa em instâncias externas (requer extensão do protocolo do motor) e políticas por app.
-- [ ] Empacotamento Arch (PKGBUILD) e instalação automatizada do serviço.
+- [ ] Perfis por monitor/editar FPS/scaling/volume por output na UI (hoje via config.json).
+- [ ] Pausa por monitor/aplicativo e política de recursos (CPU/GPU/bateria).
+- [ ] Paridade scene/web/video (limitações herdadas do motor-base; não modificar o motor).
+- [ ] Pausa em instâncias externas (requer extensão do protocolo do motor-base).
+- [ ] Instalação automatizada opcional do motor-base e verificação de dependências de renderização.

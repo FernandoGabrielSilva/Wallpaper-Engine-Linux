@@ -1,0 +1,28 @@
+# Maintainer: local user
+pkgname=linux-wallpaper-engine-app
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Qt 6 manager and Wayland/Hyprland daemon for linux-wallpaperengine (Steam Workshop)"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg')
+makedepends=('cmake' 'ninja' 'gcc')
+optdepends=('linux-wallpaperengine: rendering motor'
+            'hyprland: fullscreen pause and monitor hotplug integration')
+source=()
+sha256sums=()
+
+build() {
+    cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build "$srcdir/build"
+}
+
+package() {
+    install -Dm0755 "$srcdir/build/linux-wallpaper-engine" "$pkgdir/usr/bin/linux-wallpaper-engine"
+    install -Dm0644 "$startdir/install/linux-wallpaper-engine.desktop" \
+        "$pkgdir/usr/share/applications/linux-wallpaper-engine.desktop"
+    sed 's|%PREFIX%|/usr|g' "$startdir/install/linux-wallpaper-engine.service" \
+        > "$pkgdir/usr/lib/systemd/user/linux-wallpaper-engine.service"
+}

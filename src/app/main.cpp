@@ -4,6 +4,7 @@
 #include "core/Paths.h"
 #include "daemon/WallpaperDaemon.h"
 
+#include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -33,6 +34,24 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setApplicationVersion("0.1.0");
     QQuickStyle::setStyle("Basic");
 
+    QCommandLineParser parser;
+    parser.setApplicationDescription("Manage and apply Wallpaper Engine wallpapers on Linux/Wayland");
+    parser.addHelpOption();
+    parser.addVersionOption();
+    QCommandLineOption autostartOpt("autostart", "Restore saved per-monitor wallpapers on startup");
+    QCommandLineOption headlessOpt("headless", "Run the daemon without the Qt Quick GUI");
+    QCommandLineOption configOpt({"c", "config"}, "Path to config.json", "path");
+    QCommandLineOption applyOpt("apply", "Apply a wallpaper path at startup", "path");
+    QCommandLineOption outputOpt("output", "Output name for --apply (empty = window)", "output");
+    parser.addOption(autostartOpt);
+    parser.addOption(headlessOpt);
+    parser.addOption(configOpt);
+    parser.addOption(applyOpt);
+    parser.addOption(outputOpt);
+    parser.process(app);
+
+    if (parser.isSet(configOpt)) qputenv("LWE_CONFIG_FILE", parser.value(configOpt).toUtf8());
+
     AppConfig cfg = Config::load();
     Logger::setLevel(LogLevel::Info);
     Logger::info("app", "config: " + Paths::configFile());
@@ -49,9 +68,20 @@ int main(int argc, char* argv[]) {
         model.setFavorites(QSet<QString>(favs.begin(), favs.end()));
     });
     daemon.scanLibrary();
-    if (qEnvironmentVariableIsSet("LWE_AUTOSTART")) {
+
+    if (parser.isSet(autostartOpt) || qEnvironmentVariableIsSet("LWE_AUTOSTART")) {
         daemon.restoreSaved();
     }
+    if (parser.isSet(applyOpt)) {
+        const QString path = parser.value(applyOpt);
+        daemon.loadProperties(path);
+        if (!daemon.applyWallpaper(path, parser.value(outputOpt))) {
+            Logger::error("app", "failed to apply wallpaper: " + path);
+            return 1;
+        }
+    }
+
+    if (parser.isSet(headlessOpt)) return app.exec();
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("daemon", &daemon);

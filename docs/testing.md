@@ -2,7 +2,7 @@
 
 ## Testes unitários
 `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure`
-Cobre: protocolo de controle (compatível com o motor), sanitização de chave, leitura de propriedades, round-trip de config, scanner de workshop, parsers de Hyprland/wlr-randr/sway/xrandr, validação de settings e favoritos.
+Cobre: protocolo de controle (compatível com o motor), handoff JSON, sanitização de chave, leitura de propriedades, cores, avaliação de condições, filtros do modelo, round-trip de config, parser de `libraryfolders.vdf`, scanner de workshop, parsers de Hyprland/wlr-randr/sway/xrandr, validação de settings, favoritos e histórico.
 
 Configuração de teste isolada via `LWE_CONFIG_FILE`; `HYPRLAND_INSTANCE_SIGNATURE` é limpo para não tocar no IPC real.
 
@@ -12,7 +12,15 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 timeout 5 env QT_QPA_PLATFORM=offscreen LWE_CONFIG_FILE=/tmp/opencode/lwe-smoke.json ./build/linux-wallpaper-engine
 ```
-Esperado: carrega config/defaults, detecta binário do motor, detecta outputs, conecta ao socket de eventos do Hyprland (quando disponível) e escaneia Workshop.
+Esperado: carrega config/defaults, detecta binário do motor, detecta outputs, conecta ao socket de eventos do Hyprland (quando disponível), escaneia Workshop e abre a UI sem erros QML.
+
+## Smoke headless / CLI
+```bash
+timeout 5 env QT_QPA_PLATFORM=offscreen ./build/linux-wallpaper-engine \
+  --headless --config /tmp/opencode/lwe-cli.json \
+  --apply /caminho/do/wallpaper
+```
+Aplica em janela (output vazio), sem substituir o desktop.
 
 ## Manual (seguro)
 - Rodar app e usar "Aplicar wallpaper" com output vazio (abre em janela, não substitui desktop).
@@ -20,6 +28,6 @@ Esperado: carrega config/defaults, detecta binário do motor, detecta outputs, c
 - Para aplicar no desktop Wayland/Hyprland: informar output (ex.: `HDMI-A-1`) após confirmar explicitamente.
 
 ## A validar nas próximas fases
-- Multi-monitor real (um processo por output) e hotplug/restart do compositor.
-- Pausa em fullscreen no desktop real com wallpaper em layer-shell.
+- Aplicação em layer-shell no desktop real (um processo por output) e pausa em fullscreen com wallpaper em layer-shell.
+- Hotplug/restart do compositor no desktop real.
 - Paridade scene/web/video (limitações herdadas do motor-base).
