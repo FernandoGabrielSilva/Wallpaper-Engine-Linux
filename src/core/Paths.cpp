@@ -15,7 +15,11 @@ static QString xdgOr(const char* env, const QString& fallback) {
 QString Paths::configDir() {
     return QDir(xdgOr("XDG_CONFIG_HOME", QDir::homePath() + "/.config")).filePath("linux-wallpaper-engine");
 }
-QString Paths::configFile() { return QDir(configDir()).filePath("config.json"); }
+QString Paths::configFile() {
+    const QString override = qEnvironmentVariable("LWE_CONFIG_FILE");
+    if (!override.isEmpty()) return override;
+    return QDir(configDir()).filePath("config.json");
+}
 QString Paths::dataDir() {
     return QDir(xdgOr("XDG_DATA_HOME", QDir::homePath() + "/.local/share")).filePath("linux-wallpaper-engine");
 }

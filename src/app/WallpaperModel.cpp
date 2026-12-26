@@ -57,19 +57,22 @@ void WallpaperModel::setFavorites(const QSet<QString>& favorites) {
     if (!m_projects.isEmpty()) emit dataChanged(index(0), index(m_projects.size() - 1), {FavoriteRole});
 }
 
-void WallpaperModel::toggleFavorite(const QString& path) {
-    if (path.isEmpty()) return;
-    if (m_favorites.contains(path)) m_favorites.remove(path);
-    else m_favorites.insert(path);
-    emit favoritesChanged(favorites());
-    for (int i = 0; i < m_projects.size(); ++i) {
-        if (m_projects[i].path == path) emit dataChanged(index(i), index(i), {FavoriteRole});
-    }
-}
-
 QString WallpaperModel::pathAt(int row) const {
     if (row < 0 || row >= m_projects.size()) return {};
     return m_projects[row].path;
+}
+
+QVariantMap WallpaperModel::detailsForPath(const QString& path) const {
+    for (const auto& p : m_projects) {
+        if (p.path == path) {
+            return {
+                {"title", p.title},
+                {"preview", p.preview},
+                {"typeName", wallpaperTypeName(p.type)},
+            };
+        }
+    }
+    return {};
 }
 
 } // namespace lwe

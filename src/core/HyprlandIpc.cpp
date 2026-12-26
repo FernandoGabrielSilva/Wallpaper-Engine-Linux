@@ -10,7 +10,7 @@ namespace lwe {
 HyprlandIpc::HyprlandIpc(QObject* parent) : QObject(parent) {
     connect(&m_socket, &QLocalSocket::readyRead, this, &HyprlandIpc::readEvents);
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [](QLocalSocket::LocalSocketError error) {
-        if (error != QLocalSocket::ConnectionRefusedError && error != QLocalSocket::SocketNotFoundError) {
+        if (error != QLocalSocket::ConnectionRefusedError && error != QLocalSocket::ServerNotFoundError) {
             Logger::warn("hyprland", "event socket error: " + QString::number(static_cast<int>(error)));
         }
     });

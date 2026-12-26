@@ -38,6 +38,8 @@ qt_add_qml_module(linux-wallpaper-engine
     VERSION 1.0
     QML_FILES
         src/app/Main.qml
+        src/app/SettingsDialog.qml
+        src/app/HistoryDialog.qml
     RESOURCES
         src/app/star.png
 )

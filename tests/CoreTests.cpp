@@ -1,6 +1,9 @@
 #include "backend/ControlClient.h"
 #include "core/Config.h"
+#include "core/Monitor.h"
+#include "core/Paths.h"
 #include "core/WallpaperProperties.h"
+#include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +14,11 @@ class CoreTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void init() {
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
     void controlRequestMatchesEngineProtocol() {
         lwe::EngineSwitchRequest r;
         r.path = "/tmp/wp";
@@ -54,11 +62,15 @@ private slots:
         cfg.fpsLimit = 45;
         cfg.monitors.insert("HDMI-A-1", lwe::MonitorConfig{"path", "fit", 30, 80, false});
         cfg.wallpaperProperties.insert("/tmp/wp", QVariantMap{{"a", "0.5"}});
+        cfg.favorites.append("/tmp/fav");
+        cfg.history.append("/tmp/hist");
         QVERIFY(lwe::Config::save(cfg, dir.filePath("cfg.json")));
         const auto loaded = lwe::Config::load(dir.filePath("cfg.json"));
         QCOMPARE(loaded.fpsLimit, 45);
         QCOMPARE(loaded.monitors.value("HDMI-A-1").fps, 30);
         QCOMPARE(loaded.wallpaperProperties.value("/tmp/wp").value("a").toString(), QString("0.5"));
+        QCOMPARE(loaded.favorites, QStringList{"/tmp/fav"});
+        QCOMPARE(loaded.history, QStringList{"/tmp/hist"});
     }
 
     void scannerFindsValidProject() {
@@ -74,6 +86,67 @@ private slots:
         QCOMPARE(found[0].title, QString("Test"));
         QCOMPARE(found[0].type, lwe::WallpaperType::Scene);
         QVERIFY(found[0].valid);
+    }
+
+    void monitorParsers() {
+        const auto hypr = lwe::MonitorManager::parseHyprland(R"([{"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60,"x":0,"y":0,"focused":true,"disabled":false},{"name":"DP-2","disabled":true}])");
+        QCOMPARE(hypr.size(), 1);
+        QCOMPARE(hypr[0].name, QString("HDMI-A-1"));
+        QCOMPARE(hypr[0].width, 1920);
+        QVERIFY(hypr[0].primary);
+
+        const auto wlr = lwe::MonitorManager::parseWlrRandr(R"([{"name":"DP-1","make":"Dell","model":"U2723","enabled":true,"modes":[{"width":1920,"height":1080,"refresh":60000,"current":false},{"width":2560,"height":1440,"refresh":60000,"current":true}]}])");
+        QCOMPARE(wlr.size(), 1);
+        QCOMPARE(wlr[0].name, QString("DP-1"));
+        QCOMPARE(wlr[0].width, 2560);
+        QCOMPARE(wlr[0].refreshRate, 60.0);
+
+        const auto sway = lwe::MonitorManager::parseSway(R"([{"name":"eDP-1","make":"LG","active":true,"current_mode":{"width":1920,"height":1080,"refresh":120000}}])");
+        QCOMPARE(sway.size(), 1);
+        QCOMPARE(sway[0].refreshRate, 120.0);
+
+        const auto xrandr = lwe::MonitorManager::parseXrandr(
+            "Screen 0: minimum 320 x 200\n"
+            "HDMI-A-1 connected primary 1920x1080+0+0 344mm x 194mm\n"
+            "   1920x1080     60.00*+  50.00  \n"
+            "DP-1 disconnected (normal left inverted right x axis y axis)\n");
+        QCOMPARE(xrandr.size(), 1);
+        QCOMPARE(xrandr[0].name, QString("HDMI-A-1"));
+        QCOMPARE(xrandr[0].width, 1920);
+        QCOMPARE(xrandr[0].refreshRate, 60.0);
+        QVERIFY(xrandr[0].primary);
+    }
+
+    void daemonSettingsAndHistory() {
+        QTemporaryDir dir;
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        lwe::WallpaperDaemon daemon(cfg);
+
+        QVERIFY(daemon.updateSettings({
+            {"fpsLimit", 999},
+            {"volume", -5},
+            {"scalingMode", "invalid"},
+            {"pauseOnFullscreen", true},
+            {"transitionMode", "continue"},
+            {"workshopRoots", "/tmp/roots\n/tmp/roots2"}
+        }));
+        QCOMPARE(daemon.config().fpsLimit, 240);
+        QCOMPARE(daemon.config().volume, 0);
+        QCOMPARE(daemon.config().scalingMode, QString("fit"));
+        QVERIFY(daemon.config().pauseOnFullscreen);
+        QCOMPARE(daemon.config().transitionMode, QString("continue"));
+        const QStringList expectedRoots{"/tmp/roots", "/tmp/roots2"};
+        QCOMPARE(daemon.config().workshopRoots, expectedRoots);
+
+        daemon.toggleFavorite("/tmp/wp1");
+        QCOMPARE(daemon.favorites(), QStringList{"/tmp/wp1"});
+        daemon.toggleFavorite("/tmp/wp1");
+        QVERIFY(daemon.favorites().isEmpty());
+
+        const auto reloaded = lwe::Config::load(dir.filePath("cfg.json"));
+        QCOMPARE(reloaded.fpsLimit, 240);
+        QVERIFY(reloaded.pauseOnFullscreen);
     }
 };
 

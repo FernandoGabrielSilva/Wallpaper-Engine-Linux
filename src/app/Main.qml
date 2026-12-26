@@ -59,6 +59,14 @@ ApplicationWindow {
                 color: "#9aa4b2"
             }
             Button {
+                text: "Recentes"
+                onClicked: historyDialog.open()
+            }
+            Button {
+                text: "Configurações"
+                onClicked: settingsDialog.open()
+            }
+            Button {
                 text: "Rescan"
                 onClicked: daemon.scanLibrary()
             }
@@ -177,7 +185,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             onClicked: {
-                                if (!root.onlyFavorites) wallpaperModel.toggleFavorite(path)
+                                if (!root.onlyFavorites) daemon.toggleFavorite(path)
                                 root.selectedPath = path
                                 root.selectedTitle = title
                                 root.selectedPreview = preview
@@ -361,14 +369,38 @@ ApplicationWindow {
             radius: 6
             color: "#181c24"
             border.color: "#2a3140"
-            Label {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
+            RowLayout {
+                anchors.fill: parent
                 anchors.leftMargin: 10
-                text: daemon.status
-                color: "#aeb8c7"
-                font.pixelSize: 12
+                anchors.rightMargin: 10
+                Label {
+                    Layout.fillWidth: true
+                    text: daemon.status
+                    color: "#aeb8c7"
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                Label {
+                    visible: daemon.paused
+                    text: "PAUSADO"
+                    color: "#f5b942"
+                    font.pixelSize: 11
+                    font.bold: true
+                }
             }
+        }
+    }
+
+    SettingsDialog { id: settingsDialog }
+    HistoryDialog {
+        id: historyDialog
+        onSelectWallpaper: function(path) {
+            const info = wallpaperModel.detailsForPath(path)
+            root.selectedPath = path
+            root.selectedTitle = info.title || path
+            root.selectedPreview = info.preview || ""
+            root.selectedType = info.typeName || ""
+            daemon.loadProperties(path)
         }
     }
 }

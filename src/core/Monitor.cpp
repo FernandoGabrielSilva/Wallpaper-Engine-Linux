@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QStandardPaths>
 
 namespace lwe {
 
@@ -49,7 +50,7 @@ QVector<MonitorInfo> MonitorManager::parseWlrRandr(const QByteArray& json) {
             if (!mo.value("current").toBool(false)) continue;
             m.width = mo.value("width").toInt();
             m.height = mo.value("height").toInt();
-            m.refreshRate = mo.value("refresh").toDouble();
+            m.refreshRate = mo.value("refresh").toDouble() / 1000.0; // mHz -> Hz
             break;
         }
         if (!m.name.isEmpty() && m.enabled) out.push_back(m);
@@ -82,29 +83,35 @@ QVector<MonitorInfo> MonitorManager::parseXrandr(const QByteArray& text) {
     QVector<MonitorInfo> out;
     static const QRegularExpression lineRe(
         R"(^(\S+)\s+(connected|disconnected)(?:\s+(primary))?\s*(?:(\d+)x(\d+)\+(\d+)\+(\d+))?)");
+    static const QRegularExpression modeRe(R"(^\s*(\d+)x(\d+)\s+([\d.]+)\*)");
     const QStringList lines = QString::fromUtf8(text).split('\n');
+    int current = -1;
     for (const QString& raw : lines) {
         const QString line = raw.trimmed();
         const auto match = lineRe.match(line);
-        if (!match.hasMatch()) continue;
-        if (match.captured(2) != "connected") continue;
-        MonitorInfo m;
-        m.name = match.captured(1);
-        m.enabled = true;
-        m.primary = !match.captured(3).isEmpty();
-        m.width = match.captured(4).toInt();
-        m.height = match.captured(5).toInt();
-        m.x = match.captured(6).toInt();
-        m.y = match.captured(7).toInt();
-        // Current mode line begins with '*'
-        static const QRegularExpression modeRe(R"(\*\s*(\d+)x(\d+)\s+([\d.]+))");
+        if (match.hasMatch()) {
+            current = -1;
+            if (match.captured(2) == "connected") {
+                MonitorInfo m;
+                m.name = match.captured(1);
+                m.enabled = true;
+                m.primary = !match.captured(3).isEmpty();
+                m.width = match.captured(4).toInt();
+                m.height = match.captured(5).toInt();
+                m.x = match.captured(6).toInt();
+                m.y = match.captured(7).toInt();
+                out.push_back(m);
+                current = out.size() - 1;
+            }
+            continue;
+        }
+        if (current < 0) continue;
         const auto modeMatch = modeRe.match(line);
         if (modeMatch.hasMatch()) {
-            m.width = modeMatch.captured(1).toInt();
-            m.height = modeMatch.captured(2).toInt();
-            m.refreshRate = modeMatch.captured(3).toDouble();
+            out[current].width = modeMatch.captured(1).toInt();
+            out[current].height = modeMatch.captured(2).toInt();
+            out[current].refreshRate = modeMatch.captured(3).toDouble();
         }
-        out.push_back(m);
     }
     return out;
 }
@@ -117,16 +124,17 @@ QVector<MonitorInfo> MonitorManager::detect() {
         {"xrandr", {"--query"}},
     };
     for (const auto& [program, args] : commands) {
+        const QString p = QString::fromLatin1(program);
+        if (QStandardPaths::findExecutable(p).isEmpty()) continue;
         QProcess proc;
-        proc.start(program, args);
+        proc.start(p, args);
         if (!proc.waitForFinished(1500)) {
-            Logger::warn("monitor", QString(program) + " timed out");
+            Logger::warn("monitor", p + " timed out");
             continue;
         }
         if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) continue;
         const QByteArray out = proc.readAllStandardOutput();
         QVector<MonitorInfo> monitors;
-        const QString p = QString::fromLatin1(program);
         if (p == "hyprctl") monitors = parseHyprland(out);
         else if (p == "wlr-randr") monitors = parseWlrRandr(out);
         else if (p == "swaymsg") monitors = parseSway(out);
