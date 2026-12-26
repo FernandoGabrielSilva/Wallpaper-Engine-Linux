@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 namespace lwe {
@@ -53,9 +54,43 @@ QString Paths::defaultSteamRoot() {
     return QDir::homePath() + "/.local/share/Steam";
 }
 
+QStringList Paths::parseLibraryFolders(const QByteArray& vdf) {
+    QStringList paths;
+    static const QRegularExpression pairRe(R"VDF("([^"\\]*)"\s+"((?:[^"\\]|\\.)*)")VDF");
+    const QStringList lines = QString::fromUtf8(vdf).split('\n');
+    for (const QString& line : lines) {
+        const auto m = pairRe.match(line);
+        if (!m.hasMatch()) continue;
+        if (m.captured(1).compare("path", Qt::CaseInsensitive) != 0) continue;
+        QString value = m.captured(2);
+        value.replace(R"(\\)", "\\").replace(R"(\")", "\"");
+        value = value.trimmed();
+        if (!value.isEmpty() && !paths.contains(value)) paths.append(value);
+    }
+    return paths;
+}
+
 QStringList Paths::defaultWorkshopRoots() {
-    // Default Wallpaper Engine workshop content dir; additional library roots can be added later.
-    return {QDir(defaultSteamRoot()).filePath("steamapps/workshop/content/431960")};
+    QStringList libraries;
+    const QString primary = defaultSteamRoot();
+    libraries.append(primary);
+    const QStringList vdfFiles = {
+        QDir(primary).filePath("steamapps/libraryfolders.vdf"),
+        QDir::homePath() + "/.steam/steam/steamapps/libraryfolders.vdf",
+    };
+    for (const QString& vdf : vdfFiles) {
+        QFile f(vdf);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        for (const auto& lib : parseLibraryFolders(f.readAll())) {
+            if (!libraries.contains(lib)) libraries.append(lib);
+        }
+    }
+    QStringList roots;
+    for (const auto& lib : libraries) {
+        const QString root = QDir(lib).filePath("steamapps/workshop/content/431960");
+        if (!roots.contains(root)) roots.append(root);
+    }
+    return roots;
 }
 
 } // namespace lwe

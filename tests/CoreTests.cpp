@@ -129,6 +129,14 @@ private slots:
         QVERIFY(!loaded.restoreOnHotplug);
     }
 
+    void libraryFoldersVdfParser() {
+        const QByteArray vdf =
+            "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"/home/user/.local/share/Steam\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"431960\"\t\t\"123\"\n\t\t}\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/mnt/games/SteamLibrary\"\n\t}\n}\n";
+        const QStringList paths = lwe::Paths::parseLibraryFolders(vdf);
+        const QStringList expected{"/home/user/.local/share/Steam", "/mnt/games/SteamLibrary"};
+        QCOMPARE(paths, expected);
+    }
+
     void scannerFindsValidProject() {
         QTemporaryDir dir;
         QDir().mkpath(dir.filePath("root/123"));

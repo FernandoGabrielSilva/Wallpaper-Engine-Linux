@@ -17,6 +17,8 @@ public:
     static QString defaultEngineBinary();
     static QStringList defaultWorkshopRoots();
     static QString defaultSteamRoot();
+    // Parses Steam's libraryfolders.vdf (read-only) and returns library paths.
+    static QStringList parseLibraryFolders(const QByteArray& vdf);
 };
 
 } // namespace lwe
