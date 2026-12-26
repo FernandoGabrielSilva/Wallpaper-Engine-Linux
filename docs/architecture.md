@@ -8,7 +8,7 @@ Não reescrever o motor. O `linux-wallpaperengine` (AzPepoze) é o runtime de re
 - `src/steam/`: scanner read-only da Steam Workshop (indexa `project.json`/preview/tipo).
 - `src/backend/`: adaptador do motor (monta args CLI), cliente do socket de controle (handoff JSON), processo por instância (`WallpaperProcess`, pause via `SIGSTOP/SIGCONT`).
 - `src/daemon/`: orquestrador (mapa output -> processo), aplica/para, settings, favoritos, histórico, pausa em fullscreen, recarrega config. Fonte única de verdade da config.
-- `src/app/`: UI Qt Quick/QML (biblioteca com busca/filtros/favoritos implementados em `WallpaperModel`, diálogos de propriedades/configurações/recentes, seleção de output), modelos Qt e CLI (`--autostart`, `--headless`, `--apply`, `--config`). UI não fala com detalhes de render.
+- `src/app/`: UI Qt Quick/QML (biblioteca com busca/filtros/favoritos implementados em `WallpaperModel`, diálogos de propriedades/configurações/recentes, seleção de output, pausa manual), modelos Qt e CLI (`--autostart`, `--headless`, `--apply`, `--config`, `--doctor`, `--list-monitors`). UI não fala com detalhes de render.
 - `install/`: script de instalação (`install.sh`), desktop entry, unidade `systemd --user` e `PKGBUILD`.
 
 ## Fluxo

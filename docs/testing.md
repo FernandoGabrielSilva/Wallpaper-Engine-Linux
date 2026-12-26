@@ -14,6 +14,10 @@ timeout 5 env QT_QPA_PLATFORM=offscreen LWE_CONFIG_FILE=/tmp/opencode/lwe-smoke.
 ```
 Esperado: carrega config/defaults, detecta binário do motor, detecta outputs, conecta ao socket de eventos do Hyprland (quando disponível), escaneia Workshop e abre a UI sem erros QML.
 
+## Diagnóstico
+`./build/linux-wallpaper-engine --doctor` verifica motor, assets, raízes da Workshop, socket de controle, config, `WAYLAND_DISPLAY` e socket de eventos do Hyprland (somente leitura).
+`./build/linux-wallpaper-engine --list-monitors` imprime os outputs detectados.
+
 ## Smoke headless / CLI
 ```bash
 timeout 5 env QT_QPA_PLATFORM=offscreen ./build/linux-wallpaper-engine \
