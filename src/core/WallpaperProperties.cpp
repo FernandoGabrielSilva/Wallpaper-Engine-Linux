@@ -36,6 +36,8 @@ bool WallpaperProperties::loadProject(const QString& projectJsonPath) {
         WallpaperPropertyDef def;
         def.key = it.key();
         def.type = o.value("type").toString();
+        const QString t = def.type.trimmed().toLower();
+        if (t == "group" || t == "text") continue; // layout labels, not editable values
         def.label = o.value("text").toString();
         def.condition = o.value("condition").toString();
         def.min = o.value("min").toDouble(0.0);

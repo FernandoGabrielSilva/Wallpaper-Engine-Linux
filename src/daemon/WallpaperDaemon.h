@@ -75,6 +75,8 @@ signals:
 private:
     void setStatus(const QString& s);
     MonitorSlot* slotFor(const QString& output);
+    LaunchOptions makeLaunchOptions(const QString& wallpaperPath, const QString& screenRoot) const;
+    void syncPropertiesLive();
     void recordHistory(const QString& path);
     void saveConfig();
     void onFullscreenChanged(bool fullscreen);

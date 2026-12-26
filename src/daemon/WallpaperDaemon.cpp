@@ -90,6 +90,25 @@ bool WallpaperDaemon::loadProperties(const QString& wallpaperPath) {
     return true;
 }
 
+void WallpaperDaemon::syncPropertiesLive() {
+    const EngineBackend backend(m_config);
+    QStringList updated;
+    for (const auto& [output, slot] : m_slots) {
+        if (slot->currentWallpaper != m_currentPropertiesWallpaper) continue;
+        const LaunchOptions opt = makeLaunchOptions(m_currentPropertiesWallpaper, output);
+        QString err;
+        if (ControlClient::tryHandoff(backend.controlKeyFor(opt), backend.toSwitchRequest(opt), &err)) {
+            updated << (output.isEmpty() ? QStringLiteral("window") : output);
+        } else {
+            Logger::warn("daemon", "live property sync unavailable on " +
+                                       (output.isEmpty() ? QStringLiteral("window") : output) + ": " + err);
+        }
+    }
+    if (!updated.isEmpty()) {
+        setStatus("propriedade aplicada em " + updated.join(", "));
+    }
+}
+
 bool WallpaperDaemon::setProperty(const QString& key, const QString& value) {
     if (m_currentPropertiesWallpaper.isEmpty() || key.isEmpty()) return false;
     if (!m_propertyModel.setValueByKey(key, value)) return false;
@@ -97,6 +116,7 @@ bool WallpaperDaemon::setProperty(const QString& key, const QString& value) {
     overrides.insert(key, value);
     m_config.wallpaperProperties.insert(m_currentPropertiesWallpaper, overrides);
     saveConfig();
+    syncPropertiesLive();
     return true;
 }
 
@@ -276,6 +296,23 @@ bool WallpaperDaemon::applyToAll(const QString& wallpaperPath) {
     return ok;
 }
 
+LaunchOptions WallpaperDaemon::makeLaunchOptions(const QString& wallpaperPath, const QString& screenRoot) const {
+    LaunchOptions opt;
+    opt.wallpaperPath = wallpaperPath;
+    opt.screenRoot = screenRoot;
+    opt.layer = "background";
+    opt.scaling = m_config.scalingMode;
+    opt.fps = m_config.fpsLimit;
+    opt.volume = m_config.volume;
+    opt.muted = m_config.muted;
+    opt.noAudioProcessing = m_config.noAudioProcessing;
+    opt.transition = m_config.transition;
+    opt.transitionDurationMs = m_config.transitionDurationMs;
+    opt.transitionMode = m_config.transitionMode;
+    opt.properties = currentProperties();
+    return opt;
+}
+
 bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString& screenRoot) {
     if (wallpaperPath.isEmpty()) {
         emit error("wallpaper path is empty");
@@ -289,20 +326,7 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
     }
 
     MonitorSlot* slot = slotFor(screenRoot);
-    LaunchOptions opt;
-    opt.wallpaperPath = wallpaperPath;
-    opt.screenRoot = screenRoot;
-    opt.layer = "background";
-    opt.scaling = m_config.scalingMode;
-    opt.fps = m_config.fpsLimit;
-    opt.volume = m_config.volume;
-    opt.muted = m_config.muted;
-    opt.noAudioProcessing = m_config.noAudioProcessing;
-    opt.audioDevice = QString();
-    opt.transition = m_config.transition;
-    opt.transitionDurationMs = m_config.transitionDurationMs;
-    opt.transitionMode = m_config.transitionMode;
-    opt.properties = currentProperties();
+    const LaunchOptions opt = makeLaunchOptions(wallpaperPath, screenRoot);
 
     QString err;
     setStatus(QString("applying %1 on %2").arg(QFileInfo(wallpaperPath).fileName(), screenRoot.isEmpty() ? "window" : screenRoot));

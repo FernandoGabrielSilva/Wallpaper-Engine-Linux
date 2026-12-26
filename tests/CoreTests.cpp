@@ -7,6 +7,8 @@
 #include "steam/SteamLibraryScanner.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -41,6 +43,55 @@ private slots:
         QCOMPARE(lwe::ControlClient::controlKey("", ""), QString("window"));
     }
 
+    void handoffSendsEngineCompatibleJson() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+
+        QLocalServer server;
+        const QString socketPath = dir.filePath("linux-wallpaperengine/window.sock");
+        QVERIFY(server.listen(socketPath));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [&, client]() {
+                received += client->readAll();
+                if (received.endsWith('\n')) {
+                    client->write("{\"ok\":true}\n");
+                    client->flush();
+                    client->disconnectFromServer();
+                }
+            });
+        });
+
+        lwe::EngineSwitchRequest request;
+        request.path = "/tmp/wp";
+        request.properties.insert("ambience", "0.4");
+        request.transition = "fade";
+        request.transitionDurationMs = 1000;
+        request.transitionMode = "freeze";
+        request.hasVolume = true;
+        request.volume = 80;
+        QString err;
+        QVERIFY(lwe::ControlClient::tryHandoff("window", request, &err));
+        QTRY_VERIFY(!received.isEmpty());
+
+        const QJsonObject o = QJsonDocument::fromJson(received).object();
+        QCOMPARE(o.value("path").toString(), QString("/tmp/wp"));
+        QCOMPARE(o.value("properties").toObject().value("ambience").toString(), QString("0.4"));
+        QCOMPARE(o.value("transition").toInt(), 0);
+        QCOMPARE(o.value("transition_time_ms").toInt(), 1000);
+        QCOMPARE(o.value("transition_mode").toString(), QString("freeze"));
+        QCOMPARE(o.value("volume").toDouble(), 80.0);
+        QVERIFY(!o.contains("has_fps"));
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+    }
+
     void propertiesLoadFromProjectJson() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -50,10 +101,9 @@ private slots:
         f.close();
         lwe::WallpaperProperties p;
         QVERIFY(p.loadProject(dir.filePath("project.json")));
-        QCOMPARE(p.count(), 3);
+        QCOMPARE(p.count(), 2);
         QCOMPARE(p.all()[0].value, QString("0.25"));
         QCOMPARE(p.all()[1].value, QString("true"));
-        QCOMPARE(p.all()[2].value, QString());
     }
 
     void configRoundTrip() {
