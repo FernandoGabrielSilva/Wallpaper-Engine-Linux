@@ -31,7 +31,13 @@ Aplica em janela (output vazio), sem substituir o desktop.
 - Handoff e `SIGSTOP/SIGCONT` validados em janela com wallpaper real da Workshop (`3499682719`).
 - Para aplicar no desktop Wayland/Hyprland: informar output (ex.: `HDMI-A-1`) após confirmar explicitamente.
 
+## Validação no desktop real (2026-12-28, HDMI-A-1)
+- Apply headless em layer-shell: engine sobe como filho do daemon, socket `HDMI-A-1-background.sock` criado.
+- Handoff entre instâncias: segunda instância troca o wallpaper in-place no mesmo pid do engine.
+- Pausa em fullscreen: com a GUI em fullscreen via `hyprctl dispatch 'hl.dsp.window.fullscreen({mode="fullscreen", action="toggle"})'` (Hyprland ≥0.55 usa dispatch Lua), o engine vai para `T` (SIGSTOP) com log `paused (fullscreen on HDMI-A-1)` e volta para `S` ao sair do fullscreen.
+- `SIGTERM` no daemon (como o systemd faria): app sai graciosamente e o destructor para o engine — sem órfãos.
+- Observação: spawn novo do wallpaper `2134765860` crasha o motor-base (exit 6); via handoff ele funciona. Limitação herdada do motor, não do app.
+
 ## A validar nas próximas fases
-- Aplicação em layer-shell no desktop real (um processo por output) e pausa em fullscreen com wallpaper em layer-shell.
 - Hotplug/restart do compositor no desktop real.
 - Paridade scene/web/video (limitações herdadas do motor-base).

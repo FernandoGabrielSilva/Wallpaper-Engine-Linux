@@ -12,6 +12,9 @@
 #include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
 
 class CoreTests : public QObject {
     Q_OBJECT
@@ -341,6 +344,46 @@ private slots:
         QVERIFY(daemon.stopWallpaper("DP-1"));
         QVERIFY(daemon.stopWallpaper("HDMI-A-1"));
         QCOMPARE(daemon.activeCount(), 0);
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonStopsEngineOnDestruction() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString pidFile = dir.filePath("engine.pid");
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(QString("#!/bin/sh\necho $$ > %1\nsleep 30\n").arg(pidFile).toUtf8());
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper"));
+        QVERIFY(wp.open(QIODevice::WriteOnly));
+        wp.write("{}");
+        wp.close();
+
+        qint64 enginePid = 0;
+        {
+            lwe::AppConfig cfg = lwe::AppConfig::defaults();
+            cfg.engineBinary = fakeEngine;
+            lwe::WallpaperDaemon daemon(cfg);
+            QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+            QTRY_VERIFY(QFile::exists(pidFile));
+            QFile pf(pidFile);
+            QVERIFY(pf.open(QIODevice::ReadOnly));
+            enginePid = pf.readAll().trimmed().toLongLong();
+        } // daemon destruction must stop the owned engine process
+        QVERIFY(enginePid > 0);
+        QTRY_VERIFY(::kill(static_cast<pid_t>(enginePid), 0) != 0 && errno == ESRCH);
 
         if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
         else qputenv("XDG_RUNTIME_DIR", oldRuntime);

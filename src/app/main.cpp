@@ -16,9 +16,15 @@
 #include <QStandardPaths>
 
 #include <QtGlobal>
+#include <QTimer>
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 
 using namespace lwe;
+
+static std::atomic<bool> s_quitRequested{false};
+static void handleTerminationSignal(int) { s_quitRequested.store(true); }
 
 static void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
     const QString text = qFormatLogMessage(type, ctx, msg);
@@ -80,6 +86,18 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setApplicationName("Linux Wallpaper Engine");
     QGuiApplication::setApplicationVersion("0.1.0");
     QQuickStyle::setStyle("Basic");
+
+    // Quit gracefully on SIGTERM/SIGINT (e.g. `systemctl stop --user`) so the
+    // daemon destructor can stop its engine processes instead of orphaning them.
+    // The handler only sets a flag; a timer polls it on the event loop.
+    std::signal(SIGTERM, handleTerminationSignal);
+    std::signal(SIGINT, handleTerminationSignal);
+    QTimer quitTimer;
+    quitTimer.setInterval(200);
+    QObject::connect(&quitTimer, &QTimer::timeout, &app, [&]() {
+        if (s_quitRequested.load()) app.quit();
+    });
+    quitTimer.start();
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Manage and apply Wallpaper Engine wallpapers on Linux/Wayland");

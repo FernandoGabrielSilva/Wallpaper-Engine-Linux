@@ -35,6 +35,7 @@ class WallpaperDaemon : public QObject {
     Q_PROPERTY(int activeCount READ activeCount NOTIFY activeCountChanged)
 public:
     explicit WallpaperDaemon(AppConfig config, QObject* parent = nullptr);
+    ~WallpaperDaemon() override;
 
     Q_INVOKABLE bool scanLibrary();
     Q_INVOKABLE QStringList detectMonitors();

@@ -20,6 +20,14 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     setStatus("ready");
 }
 
+WallpaperDaemon::~WallpaperDaemon() {
+    // Stop managed engine processes so quitting the app never orphans them.
+    // External instances reached via handoff are not ours to stop.
+    for (auto& [_, slot] : m_slots) {
+        if (slot->process && slot->process->ownsProcess()) slot->process->stop();
+    }
+}
+
 void WallpaperDaemon::setStatus(const QString& s) {
     if (m_status == s) return;
     m_status = s;

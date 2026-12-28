@@ -69,5 +69,6 @@ O projeto-base auditado fica em `/home/nandex/Aplicativos/linux-wallpaperengine-
 ## Limitações conhecidas
 - Pausa em fullscreen depende do Hyprland e só afeta processos iniciados pelo app (instâncias externas via handoff não têm comando de pausa no motor-base).
 - Detecção de outputs em sway/wlr-randr/xrandr foi implementada por parsers, mas validada apenas em testes unitários (ambiente local é Hyprland).
-- Aplicação no desktop real (layer-shell) e pausa em fullscreen no desktop ainda não foram validadas com confirmação do usuário.
+- Hotplug de monitores ainda não foi validado com troca física de saída (parsers e lógica cobertos por testes).
+- Alguns wallpapers crasham o motor-base em spawn novo (ex.: `2134765860` em 2026-12-28), embora funcionem via handoff; limitação herdada do motor.
 - `condition`/`group` são avaliados para visibilidade no editor; paridade total de renderização scene/web/video depende do motor-base.
