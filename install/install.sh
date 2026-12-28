@@ -101,8 +101,15 @@ install_prefix() {
     fi
 }
 
-if [[ "$MODE" == "user" && -z "$DESTDIR" ]]; then
+if [[ "$MODE" == "user" && -n "$DESTDIR" ]]; then
+    echo "--destdir cannot be combined with --user; use --prefix DIR" >&2
+    exit 2
+fi
+
+if [[ "$MODE" == "user" ]]; then
     install_user
 else
+    # A relative --prefix would produce an invalid ExecStart in the systemd unit.
+    PREFIX="$(realpath -m -- "$PREFIX")"
     install_prefix
 fi

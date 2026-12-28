@@ -9,7 +9,7 @@ ApplicationWindow {
     width: 1100
     height: 720
     visible: true
-    title: "Linux Wallpaper Engine (Foundation)"
+    title: "Linux Wallpaper Engine"
     color: "#14161a"
 
     property string selectedPath: ""
@@ -198,6 +198,14 @@ ApplicationWindow {
                     }
                     ScrollBar.vertical: ScrollBar {}
                 }
+                Label {
+                    anchors.centerIn: parent
+                    visible: list.count === 0
+                    text: daemon.wallpaperCount === 0
+                          ? "Nenhum wallpaper encontrado na Steam Workshop"
+                          : "Nenhum resultado para os filtros atuais"
+                    color: "#6f7a8a"
+                }
             }
 
             Frame {
@@ -270,10 +278,13 @@ ApplicationWindow {
                             id: propRow
                             width: propList.width
                             visible: model.visible
+                            height: model.visible ? implicitHeight : 0
+                            clip: true
                             spacing: 4
                             property string hex: daemon.properties.colorToHex(model.value)
                             RowLayout {
                                 width: parent.width
+                                enabled: model.editable
                                 Label {
                                     text: label
                                     color: "#c8d1de"
