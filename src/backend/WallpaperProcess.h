@@ -21,7 +21,11 @@ public:
     bool isPaused() const { return m_paused; }
     bool wasExpectedStop() const { return m_expectedStop; }
     bool isRunning() const;
-    bool ownsProcess() const { return m_process.state() != QProcess::NotRunning; }
+    // True when this object spawned the process (pausable via SIGSTOP/SIGCONT).
+    bool ownsProcess() const { return m_ownsProcess && m_process.state() != QProcess::NotRunning; }
+    // True when a wallpaper is active, either in a process we spawned or in an
+    // external instance that accepted a handoff for this slot.
+    bool isActive() const;
     QString lastError() const { return m_lastError; }
 
 signals:
@@ -36,6 +40,8 @@ private:
     QString m_lastError;
     bool m_paused = false;
     bool m_expectedStop = false;
+    bool m_ownsProcess = false;
+    bool m_externalActive = false;
 };
 
 } // namespace lwe

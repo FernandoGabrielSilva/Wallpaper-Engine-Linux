@@ -12,12 +12,16 @@ WallpaperProcess::WallpaperProcess(EngineBackend backend, QObject* parent)
     connect(&m_process, &QProcess::started, this, [this]() {
         m_paused = false;
         m_expectedStop = false;
+        m_ownsProcess = true;
+        m_externalActive = false;
         Logger::info("engine", "engine process started pid=" + QString::number(m_process.processId()));
         emit started();
     });
     connect(&m_process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus) {
                 m_paused = false;
+                m_ownsProcess = false;
+                m_externalActive = false;
                 Logger::info("engine", "engine process exited code=" + QString::number(code));
                 emit stopped(code);
             });
@@ -53,6 +57,9 @@ bool WallpaperProcess::apply(const LaunchOptions& opt, QString* error) {
     QString handoffError;
     if (ControlClient::tryHandoff(key, m_backend.toSwitchRequest(opt), &handoffError)) {
         Logger::info("engine", "handoff accepted by running instance key=" + key);
+        // If we own the target process, the started/finished signals keep the
+        // ownership flags correct; external targets are tracked separately.
+        if (!ownsProcess()) m_externalActive = true;
         if (error) error->clear();
         return true;
     }
@@ -65,23 +72,28 @@ bool WallpaperProcess::apply(const LaunchOptions& opt, QString* error) {
 
     const QStringList args = m_backend.buildArgs(opt);
     m_expectedStop = false;
+    m_externalActive = false;
     Logger::info("engine", "starting: " + m_backend.binary() + " " + args.join(' '));
     m_process.setProgram(m_backend.binary());
     m_process.setArguments(args);
     m_process.start();
     if (!m_process.waitForStarted(3000)) {
+        m_ownsProcess = false;
         m_lastError = "failed to start engine: " + m_process.errorString();
         if (error) *error = m_lastError;
         Logger::error("engine", m_lastError);
         return false;
     }
+    m_ownsProcess = true;
     if (error) error->clear();
     return true;
 }
 
 void WallpaperProcess::stop() {
+    m_externalActive = false;
     if (m_process.state() == QProcess::NotRunning) {
         m_paused = false;
+        m_ownsProcess = false;
         return;
     }
     if (m_paused) setPaused(false);
@@ -93,6 +105,7 @@ void WallpaperProcess::stop() {
         m_process.waitForFinished(2000);
     }
     m_paused = false;
+    m_ownsProcess = false;
 }
 
 bool WallpaperProcess::setPaused(bool paused) {
@@ -114,6 +127,10 @@ bool WallpaperProcess::setPaused(bool paused) {
 
 bool WallpaperProcess::isRunning() const {
     return m_process.state() != QProcess::NotRunning;
+}
+
+bool WallpaperProcess::isActive() const {
+    return ownsProcess() || m_externalActive;
 }
 
 } // namespace lwe

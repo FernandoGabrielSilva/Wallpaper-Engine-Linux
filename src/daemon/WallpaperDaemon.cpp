@@ -29,7 +29,7 @@ void WallpaperDaemon::setStatus(const QString& s) {
 int WallpaperDaemon::activeCount() const {
     int count = 0;
     for (const auto& [_, slot] : m_slots) {
-        if (slot->process && slot->process->isRunning()) ++count;
+        if (slot->process && slot->process->isActive()) ++count;
     }
     return count;
 }

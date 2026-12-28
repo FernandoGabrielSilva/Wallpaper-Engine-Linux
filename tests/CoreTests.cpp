@@ -292,6 +292,49 @@ private slots:
         qunsetenv("LWE_CONFIG_FILE");
     }
 
+    void daemonHandoffCountsActive() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        // Fake external engine instance accepting handoff on the window socket.
+        QLocalServer server;
+        const QString socketPath = dir.filePath("runtime/linux-wallpaperengine/window.sock");
+        QVERIFY(server.listen(socketPath));
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client]() {
+                client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        QFile wp(dir.filePath("wallpaper"));
+        QVERIFY(wp.open(QIODevice::WriteOnly));
+        wp.write("{}");
+        wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.engineBinary = "/bin/true";
+        lwe::WallpaperDaemon daemon(cfg);
+        QCOMPARE(daemon.activeCount(), 0);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        // Handoff target is external: active, but not owned/pausable by the daemon.
+        QCOMPARE(daemon.activeCount(), 1);
+        QVERIFY(daemon.stopWallpaper(""));
+        QCOMPARE(daemon.activeCount(), 0);
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
     void daemonSettingsAndHistory() {
         QTemporaryDir dir;
         qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
