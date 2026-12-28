@@ -14,6 +14,7 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     : QObject(parent), m_config(std::move(config)) {
     detectMonitors();
     connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenChanged, this, &WallpaperDaemon::onFullscreenChanged);
+    connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenMonitorChanged, this, &WallpaperDaemon::onFullscreenMonitorChanged);
     connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::handleMonitorTopologyChange);
     m_hyprlandIpc.start();
     setStatus("ready");
@@ -75,8 +76,12 @@ bool WallpaperDaemon::scanLibrary() {
 
 QStringList WallpaperDaemon::detectMonitors() {
     const auto mons = MonitorManager::detect();
+    m_monitorIds.clear();
     QStringList names;
-    for (const auto& m : mons) names.push_back(m.name);
+    for (const auto& m : mons) {
+        names.push_back(m.name);
+        if (m.id >= 0) m_monitorIds.insert(m.id, m.name);
+    }
     if (names != m_monitorNames) {
         m_monitorNames = names;
         emit monitorsChanged();
@@ -187,7 +192,12 @@ bool WallpaperDaemon::updateSettings(const QVariantMap& patch) {
     if (patch.contains("noAudioProcessing")) m_config.noAudioProcessing = patch.value("noAudioProcessing").toBool();
     if (patch.contains("pauseOnFullscreen")) {
         m_config.pauseOnFullscreen = patch.value("pauseOnFullscreen").toBool();
-        if (!m_config.pauseOnFullscreen && m_paused) setPaused(false);
+        if (!m_config.pauseOnFullscreen) {
+            m_fullscreenGlobal = false;
+            m_fullscreenPausedOutputs.clear();
+            if (m_paused) setPaused(false);
+            else refreshAllSlotPauses();
+        }
     }
     if (patch.contains("restoreOnHotplug")) m_config.restoreOnHotplug = patch.value("restoreOnHotplug").toBool();
     if (patch.contains("autoRestartEngine")) m_config.autoRestartEngine = patch.value("autoRestartEngine").toBool();
@@ -227,23 +237,69 @@ bool WallpaperDaemon::clearHistory() {
     return true;
 }
 
+void WallpaperDaemon::refreshSlotPause(MonitorSlot* slot) {
+    if (!slot || !slot->process || !slot->process->isRunning() || !slot->process->ownsProcess()) return;
+    const bool shouldPause = m_paused || m_fullscreenGlobal || m_fullscreenPausedOutputs.contains(slot->output);
+    slot->process->setPaused(shouldPause);
+}
+
+void WallpaperDaemon::refreshAllSlotPauses() {
+    for (auto& [_, slot] : m_slots) refreshSlotPause(slot.get());
+}
+
 bool WallpaperDaemon::setPaused(bool paused) {
     if (paused == m_paused) return true;
     m_paused = paused;
-    bool ok = true;
-    for (auto& [_, slot] : m_slots) {
-        if (slot->process && slot->process->isRunning()) {
-            ok = slot->process->setPaused(paused) && ok;
-        }
-    }
+    refreshAllSlotPauses();
     emit pausedChanged(m_paused);
     setStatus(paused ? "paused" : "resumed");
-    return ok;
+    return true;
+}
+
+void WallpaperDaemon::setFullscreenForOutput(const QString& output, bool fullscreen) {
+    if (fullscreen) {
+        m_fullscreenGlobal = false; // refined: only this output is fullscreen
+        m_fullscreenPausedOutputs.insert(output);
+        setStatus("paused (fullscreen on " + (output.isEmpty() ? QStringLiteral("window") : output) + ")");
+    } else {
+        m_fullscreenPausedOutputs.remove(output);
+        if (m_fullscreenPausedOutputs.isEmpty()) setStatus("resumed");
+    }
+    refreshAllSlotPauses();
+}
+
+bool WallpaperDaemon::isOutputPaused(const QString& output) const {
+    const auto it = m_slots.find(output);
+    if (it == m_slots.end() || !it->second->process) return false;
+    return it->second->process->isPaused();
 }
 
 void WallpaperDaemon::onFullscreenChanged(bool fullscreen) {
     if (!m_config.pauseOnFullscreen) return;
-    setPaused(fullscreen);
+    if (fullscreen) {
+        // A per-output fullscreen state was already refined; do not pause everything.
+        if (!m_fullscreenPausedOutputs.isEmpty()) return;
+        m_fullscreenGlobal = true;
+        refreshAllSlotPauses();
+        setStatus("paused (fullscreen)");
+    } else {
+        const bool hadGlobal = m_fullscreenGlobal;
+        const bool hadOutputs = !m_fullscreenPausedOutputs.isEmpty();
+        m_fullscreenGlobal = false;
+        m_fullscreenPausedOutputs.clear();
+        refreshAllSlotPauses();
+        if ((hadGlobal || hadOutputs) && !m_paused) setStatus("resumed");
+    }
+}
+
+void WallpaperDaemon::onFullscreenMonitorChanged(int monitorId, bool fullscreen) {
+    if (!m_config.pauseOnFullscreen) return;
+    const QString output = m_monitorIds.value(monitorId);
+    if (output.isEmpty()) {
+        onFullscreenChanged(fullscreen); // unknown monitor: fall back to pausing all
+        return;
+    }
+    setFullscreenForOutput(output, fullscreen);
 }
 
 void WallpaperDaemon::handleMonitorTopologyChange() {
@@ -258,6 +314,8 @@ void WallpaperDaemon::handleMonitorTopologyChange() {
             Logger::info("daemon", "output removed: " + out + "; stopping slot");
             stopWallpaper(out);
             m_slots.erase(out);
+            m_fullscreenPausedOutputs.remove(out);
+            refreshAllSlotPauses();
         }
     }
     for (const auto& out : after) {
@@ -403,7 +461,7 @@ bool WallpaperDaemon::applyWallpaper(const QString& wallpaperPath, const QString
         emit error(err);
         return false;
     }
-    if (m_paused && slot->process->ownsProcess()) slot->process->setPaused(true);
+    refreshSlotPause(slot);
     slot->restartAttempts = 0;
     slot->currentWallpaper = wallpaperPath;
     m_config.defaultWallpaper = wallpaperPath;

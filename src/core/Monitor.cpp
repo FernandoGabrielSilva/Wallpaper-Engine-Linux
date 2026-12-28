@@ -16,6 +16,7 @@ QVector<MonitorInfo> MonitorManager::parseHyprland(const QByteArray& json) {
     for (const auto& v : doc.array()) {
         const QJsonObject o = v.toObject();
         MonitorInfo m;
+        m.id = o.value("id").toInt(-1);
         m.name = o.value("name").toString();
         m.description = o.value("description").toString();
         m.make = o.value("make").toString();

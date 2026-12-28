@@ -24,6 +24,8 @@ public:
 
 signals:
     void fullscreenChanged(bool fullscreen);
+    // monitorId is the Hyprland monitor id of the fullscreen window, or -1 when unknown.
+    void fullscreenMonitorChanged(int monitorId, bool fullscreen);
     void monitorsChanged();
     void activeWindowChanged(const QString& windowInfo);
 
@@ -32,13 +34,14 @@ private:
     void onDisconnected();
     void refreshActiveWindow();
     void onActiveWindowFinished(int exitCode, QProcess::ExitStatus status);
-    void setFullscreen(bool value);
+    void setFullscreen(bool value, int monitorId = -1);
 
     QLocalSocket m_socket;
     QProcess m_activeWindowProc;
     QTimer m_reconnectTimer;
     QByteArray m_buffer;
     bool m_fullscreen = false;
+    int m_fullscreenMonitorId = -1;
     bool m_manualStop = false;
     bool m_warnedUnavailable = false;
 };

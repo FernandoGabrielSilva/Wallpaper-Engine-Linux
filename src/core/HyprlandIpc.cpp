@@ -85,11 +85,19 @@ void HyprlandIpc::onDisconnected() {
     }
 }
 
-void HyprlandIpc::setFullscreen(bool value) {
-    if (m_fullscreen == value) return;
+void HyprlandIpc::setFullscreen(bool value, int monitorId) {
+    const bool changed = value != m_fullscreen;
+    const int previousMonitorId = m_fullscreenMonitorId;
     m_fullscreen = value;
-    Logger::info("hyprland", value ? "fullscreen active" : "fullscreen inactive");
-    emit fullscreenChanged(value);
+    if (monitorId >= 0) m_fullscreenMonitorId = monitorId;
+    if (changed) {
+        Logger::info("hyprland", value ? "fullscreen active" : "fullscreen inactive");
+        emit fullscreenChanged(value);
+        emit fullscreenMonitorChanged(m_fullscreenMonitorId, value);
+    } else if (value && monitorId >= 0 && monitorId != previousMonitorId) {
+        // Same fullscreen state, but now we know which monitor it belongs to.
+        emit fullscreenMonitorChanged(monitorId, true);
+    }
 }
 
 void HyprlandIpc::readEvents() {
@@ -104,6 +112,9 @@ void HyprlandIpc::readEvents() {
         const QString data = QString::fromUtf8(line.mid(sep + 2));
         if (event == QLatin1String("fullscreen")) {
             setFullscreen(data.trimmed() != "0");
+            // The socket event does not say which monitor is fullscreen; refine it
+            // from the active window (its "monitor" id) asynchronously.
+            refreshActiveWindow();
         } else if (event == QLatin1String("activewindow") || event == QLatin1String("activewindowv2")) {
             emit activeWindowChanged(data.section(',', 0, 0));
             refreshActiveWindow();
@@ -124,7 +135,7 @@ void HyprlandIpc::onActiveWindowFinished(int exitCode, QProcess::ExitStatus stat
     const auto doc = QJsonDocument::fromJson(m_activeWindowProc.readAllStandardOutput());
     if (!doc.isObject()) return;
     const QJsonObject o = doc.object();
-    setFullscreen(o.value("fullscreen").toInt(0) != 0);
+    setFullscreen(o.value("fullscreen").toInt(0) != 0, o.value("monitor").toInt(-1));
 }
 
 } // namespace lwe

@@ -203,8 +203,9 @@ private slots:
     }
 
     void monitorParsers() {
-        const auto hypr = lwe::MonitorManager::parseHyprland(R"([{"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60,"x":0,"y":0,"focused":true,"disabled":false},{"name":"DP-2","disabled":true}])");
+        const auto hypr = lwe::MonitorManager::parseHyprland(R"([{"id":0,"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60,"x":0,"y":0,"focused":true,"disabled":false},{"name":"DP-2","disabled":true}])");
         QCOMPARE(hypr.size(), 1);
+        QCOMPARE(hypr[0].id, 0);
         QCOMPARE(hypr[0].name, QString("HDMI-A-1"));
         QCOMPARE(hypr[0].width, 1920);
         QVERIFY(hypr[0].primary);
@@ -285,6 +286,60 @@ private slots:
         QVERIFY(daemon.setPaused(false));
         QVERIFY(!daemon.paused());
         QVERIFY(daemon.stopWallpaper(""));
+        QCOMPARE(daemon.activeCount(), 0);
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonFullscreenPausesOnlyOneOutput() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper"));
+        QVERIFY(wp.open(QIODevice::WriteOnly));
+        wp.write("{}");
+        wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.engineBinary = fakeEngine;
+        cfg.pauseOnFullscreen = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), "DP-1"));
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), "HDMI-A-1"));
+        QCOMPARE(daemon.activeCount(), 2);
+        QVERIFY(!daemon.isOutputPaused("DP-1"));
+        QVERIFY(!daemon.isOutputPaused("HDMI-A-1"));
+
+        daemon.setFullscreenForOutput("HDMI-A-1", true);
+        QVERIFY(daemon.isOutputPaused("HDMI-A-1"));
+        QVERIFY(!daemon.isOutputPaused("DP-1"));
+        QVERIFY(!daemon.paused()); // manual pause untouched
+
+        // Manual pause still wins over the end of a fullscreen window.
+        QVERIFY(daemon.setPaused(true));
+        daemon.setFullscreenForOutput("HDMI-A-1", false);
+        QVERIFY(daemon.isOutputPaused("HDMI-A-1"));
+        QVERIFY(daemon.isOutputPaused("DP-1"));
+
+        QVERIFY(daemon.setPaused(false));
+        QVERIFY(!daemon.isOutputPaused("HDMI-A-1"));
+        QVERIFY(!daemon.isOutputPaused("DP-1"));
+
+        QVERIFY(daemon.stopWallpaper("DP-1"));
+        QVERIFY(daemon.stopWallpaper("HDMI-A-1"));
         QCOMPARE(daemon.activeCount(), 0);
 
         if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");

@@ -8,7 +8,7 @@ Aplicativo desktop para gerenciar e aplicar wallpapers compatíveis com Wallpape
 - Detecção de monitores via `hyprctl`, `wlr-randr`, `swaymsg` ou `xrandr`; seletor de output e "aplicar em todos".
 - Editor de propriedades lido de `project.json` (`general.properties`): condições, cores, sliders, booleanos e combos, com persistência, envio ao motor e sincronização live (`--set-property`/handoff).
 - Painel de configurações gerais (binário do motor, assets, raízes da Workshop, scaling, FPS, áudio, transições, pausa, hotplug, restart).
-- Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado).
+- Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado), apenas no monitor da janela em fullscreen quando o id do monitor é conhecido.
 - Hotplug de outputs, reconexão após restart do compositor e restart limitado do engine em caso de crash.
 - Daemon em processo: gerencia instâncias por output e faz handoff via socket de controle do motor (protocolo JSON compatível).
 - Scanner read-only da Steam Workshop, incluindo bibliotecas extras listadas em `libraryfolders.vdf`.

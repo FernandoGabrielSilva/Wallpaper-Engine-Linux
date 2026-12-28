@@ -22,11 +22,11 @@
 - [x] Pausa em fullscreen via socket de eventos do Hyprland (`SIGSTOP/SIGCONT` no processo gerenciado).
 - [x] Hotplug de monitores, reconexão após restart do compositor e recuperação de crashes do engine.
 - [x] Perfis por monitor (scaling/FPS/volume/mute por output) na UI e no config.
-- [x] Pausa manual/por fullscreen e indicador de processos ativos.
+- [x] Pausa manual/por fullscreen (por monitor via id do Hyprland, com fallback global) e indicador de processos ativos.
 - [x] CLI (`--autostart`, `--headless`, `--config`, `--apply`, `--output`, `--doctor`, `--list-monitors`), templates e script de instalação + PKGBUILD.
 
 ## Próximas fases
-- [ ] Pausa por monitor/aplicativo e política de recursos (CPU/GPU/bateria).
+- [ ] Política de recursos (CPU/GPU/bateria) e pausa por aplicativo específico.
 - [ ] Paridade scene/web/video (limitações herdadas do motor-base; não modificar o motor).
 - [ ] Pausa em instâncias externas (requer extensão do protocolo do motor-base).
 - [ ] Validação no desktop real (layer-shell em `HDMI-A-1`, fullscreen e hotplug) mediante confirmação do usuário.

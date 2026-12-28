@@ -5,6 +5,7 @@
 namespace lwe {
 
 struct MonitorInfo {
+    int id = -1;         // Hyprland monitor id (-1 when the compositor does not provide one)
     QString name;        // e.g. HDMI-A-1 / DP-1 (matches engine -r)
     QString description;
     QString make;

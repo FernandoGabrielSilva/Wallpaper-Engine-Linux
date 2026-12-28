@@ -23,3 +23,4 @@ Não reescrever o motor. O `linux-wallpaperengine` (AzPepoze) é o runtime de re
 - Steam Workshop nunca é modificada.
 - Config do app separada da config do motor (`LWE_CONFIG_FILE` permite isolar).
 - Pausa em fullscreen usa `SIGSTOP/SIGCONT` apenas em processos gerenciados; o protocolo de controle do motor-base não tem comando de pausa, então instâncias externas (handoff) não podem ser pausadas.
+- O daemon mantém o estado efetivo de pausa por slot (manual global, fullscreen global como fallback, ou fullscreen no output específico, resolvido pelo id de monitor do Hyprland) e reaplica esse estado ao aplicar um wallpaper.

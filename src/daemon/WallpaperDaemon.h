@@ -6,7 +6,9 @@
 #include "core/Monitor.h"
 #include "core/WallpaperProject.h"
 #include "core/WallpaperProperties.h"
+#include <QMap>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <map>
 #include <memory>
@@ -52,6 +54,9 @@ public:
     Q_INVOKABLE void toggleFavorite(const QString& path);
     Q_INVOKABLE bool clearHistory();
     Q_INVOKABLE bool setPaused(bool paused);
+    // Pauses/resumes only the named output (used for Hyprland fullscreen per monitor).
+    Q_INVOKABLE void setFullscreenForOutput(const QString& output, bool fullscreen);
+    Q_INVOKABLE bool isOutputPaused(const QString& output) const;
     Q_INVOKABLE bool refreshFullscreenState() const;
 
     int wallpaperCount() const { return m_wallpapers.size(); }
@@ -86,6 +91,9 @@ private:
     void recordHistory(const QString& path);
     void saveConfig();
     void onFullscreenChanged(bool fullscreen);
+    void onFullscreenMonitorChanged(int monitorId, bool fullscreen);
+    void refreshSlotPause(MonitorSlot* slot);
+    void refreshAllSlotPauses();
     void handleMonitorTopologyChange();
     void onEngineStopped(const QString& output, int exitCode);
 
@@ -97,7 +105,10 @@ private:
     PropertyModel m_propertyModel;
     HyprlandIpc m_hyprlandIpc;
     QString m_status;
-    bool m_paused = false;
+    bool m_paused = false; // manual pause (UI), applies to every output
+    bool m_fullscreenGlobal = false; // fullscreen detected, monitor unknown: pause all
+    QSet<QString> m_fullscreenPausedOutputs; // outputs paused by a fullscreen window on them
+    QMap<int, QString> m_monitorIds; // Hyprland monitor id -> output name
 };
 
 } // namespace lwe
