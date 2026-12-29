@@ -71,6 +71,28 @@ target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
 add_test(NAME core COMMAND lwe_tests)
 
 # --- Engine core (plan Task 14+) ---
+set(LWE_QSB_DIR "${CMAKE_BINARY_DIR}/.qsb/shaders")
+file(MAKE_DIRECTORY "${LWE_QSB_DIR}")
+set(_lwe_qsb_outputs)
+foreach(_shader transitions.frag effects.frag)
+    set(_in "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/${_shader}")
+    set(_out "${LWE_QSB_DIR}/${_shader}.qsb")
+    add_custom_command(
+        OUTPUT "${_out}"
+        COMMAND /usr/lib/qt6/bin/qsb --glsl "100es,120,150" --hlsl 50 --msl 12 -o "${_out}" "${_in}"
+        DEPENDS "${_in}"
+        COMMENT "Compiling shader ${_shader}"
+        VERBATIM
+    )
+    list(APPEND _lwe_qsb_outputs "${_out}")
+endforeach()
+set(LWE_SHADERS_QRC "${CMAKE_BINARY_DIR}/lwe_engine_shaders.qrc")
+file(WRITE "${LWE_SHADERS_QRC}" "<RCC>\n  <qresource prefix=\"/shaders\">\n")
+foreach(_shader transitions.frag effects.frag)
+    file(APPEND "${LWE_SHADERS_QRC}" "    <file alias=\"${_shader}.qsb\">${LWE_QSB_DIR}/${_shader}.qsb</file>\n")
+endforeach()
+file(APPEND "${LWE_SHADERS_QRC}" "  </qresource>\n</RCC>\n")
+
 add_library(lwe_engine_core STATIC
     src/engine/pkg/PkgArchive.cpp
     src/engine/tex/TexDecoder.cpp
@@ -78,7 +100,9 @@ add_library(lwe_engine_core STATIC
     src/engine/scene/SceneLoader.cpp
     src/engine/scene/SceneScript.cpp
     src/engine/web/WebLocalServer.cpp
+    ${LWE_SHADERS_QRC}
 )
+target_sources(lwe_engine_core PRIVATE ${_lwe_qsb_outputs})
 target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network)
 
@@ -106,6 +130,17 @@ add_executable(lwe_web_server_tests tests/engine/WebLocalServerTests.cpp)
 target_include_directories(lwe_web_server_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_web_server_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Network)
 add_test(NAME web_server COMMAND lwe_web_server_tests)
+
+add_executable(lwe_shader_tests tests/engine/ShaderResourceTests.cpp ${LWE_SHADERS_QRC})
+target_include_directories(lwe_shader_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_shader_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+target_sources(lwe_shader_tests PRIVATE ${_lwe_qsb_outputs})
+add_test(NAME shader_resources COMMAND lwe_shader_tests)
+
+# --- Shaders (Task 18) ---
+find_package(Qt6 COMPONENTS ShaderTools QUIET)
+find_package(Qt6 COMPONENTS ShaderToolsTools QUIET)
+include("/usr/lib/cmake/Qt6ShaderToolsTools/Qt6ShaderToolsMacros.cmake" OPTIONAL)
 
 # --- Native engine (lwe-engine) ---
 find_package(Qt6 COMPONENTS Multimedia QUIET)
