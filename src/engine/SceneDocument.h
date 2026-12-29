@@ -14,6 +14,8 @@ struct SceneLayer {
     double width = 0;
     double height = 0;
     double opacity = 1.0;
+    double rotation = 0.0;
+    double scale = 1.0;
     bool visible = true;
 };
 

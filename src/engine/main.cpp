@@ -133,6 +133,8 @@ static QVariantList buildSceneLayers(const QString& source, double& sceneW, doub
         m["width"] = layer.width;
         m["height"] = layer.height;
         m["opacity"] = layer.opacity;
+        m["rotation"] = layer.rotation;
+        m["scale"] = layer.scale;
         m["visible"] = layer.visible;
         out.push_back(m);
     }
