@@ -54,6 +54,8 @@ bool WallpaperProcess::apply(const LaunchOptions& opt, QString* error) {
 
     // Try handoff to an existing instance for the same output/layer.
     const QString key = m_backend.controlKeyFor(opt);
+    m_lastControlKey = key;
+    m_lastWasNative = m_backend.isNative();
     QString handoffError;
     if (ControlClient::tryHandoff(key, m_backend.toSwitchRequest(opt), &handoffError)) {
         Logger::info("engine", "handoff accepted by running instance key=" + key);
@@ -114,6 +116,17 @@ bool WallpaperProcess::setPaused(bool paused) {
         Logger::warn("engine", "cannot pause an external engine instance (handoff); restart it managed to enable pause");
         return false;
     }
+
+    if (m_lastWasNative && !m_lastControlKey.isEmpty()) {
+        const QJsonObject cmd{{"cmd", paused ? "pause" : "play"}};
+        if (ControlClient::sendCommand(m_lastControlKey, cmd, nullptr, 1500)) {
+            m_paused = paused;
+            Logger::info("engine", QString("engine key=%1 %2 via socket").arg(m_lastControlKey, paused ? "paused" : "resumed"));
+            return true;
+        }
+        Logger::warn("engine", "native pause command failed; falling back to SIGSTOP/SIGCONT");
+    }
+
     const qint64 pid = m_process.processId();
     if (pid <= 0) return false;
     if (::kill(static_cast<pid_t>(pid), paused ? SIGSTOP : SIGCONT) != 0) {

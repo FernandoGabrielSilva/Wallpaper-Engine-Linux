@@ -12,6 +12,22 @@ ApplicationWindow {
     title: "Linux Wallpaper Engine"
     color: "#14161a"
 
+    onClosing: function(close) {
+        if (daemon.settings.closeToTray && daemon.settings.showTrayIcon) {
+            close.accepted = false
+            root.hide()
+        } else {
+            close.accepted = true
+            Qt.quit()
+        }
+    }
+
+    onVisibilityChanged: function() {
+        if (root.visibility === ApplicationWindow.Minimized && daemon.settings.minimizeToTray && daemon.settings.showTrayIcon) {
+            root.hide()
+        }
+    }
+
     property string selectedPath: ""
     property string selectedTitle: ""
     property string selectedPreview: ""
@@ -60,7 +76,7 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             Label {
-                text: list.count + " / " + daemon.wallpaperCount + " wallpapers"
+                text: wallpaperModel.resultCount + " / " + daemon.wallpaperCount + " wallpapers"
                 color: "#9aa4b2"
             }
             Button {
@@ -121,90 +137,129 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredWidth: 700
-                padding: 0
+                padding: 8
                 background: Rectangle { color: "#1b1f27"; radius: 8; border.color: "#2a3140" }
 
-                ListView {
-                    id: list
+                ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 8
-                    clip: true
-                    model: wallpaperModel
-                    spacing: 6
-                    delegate: Rectangle {
-                        width: list.width
-                        height: 64
-                        radius: 6
-                        color: root.selectedPath === path ? "#2b3a55" : (mouse.containsMouse ? "#232834" : "transparent")
-                        border.color: root.selectedPath === path ? "#5b8def" : "transparent"
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 10
-                            Rectangle {
-                                width: 84; height: 48; radius: 4; color: "#0f1115"; clip: true
-                                Image {
-                                    anchors.right: parent.right; anchors.top: parent.top
-                                    width: 16; height: 16
-                                    source: isFavorite ? "star.png" : ""
-                                    visible: isFavorite
-                                }
-                                Image {
-                                    anchors.fill: parent
-                                    fillMode: Image.PreserveAspectCrop
-                                    source: preview ? "file://" + preview : ""
-                                    asynchronous: true
-                                    visible: preview !== ""
-                                }
-                                Label {
-                                    anchors.centerIn: parent
-                                    visible: preview === ""
-                                    text: typeName
-                                    color: "#6f7a8a"
-                                    font.pixelSize: 10
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                Label { text: title; color: "#eef2f7"; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 13 }
-                                Label { text: (typeName || "unknown") + "  •  " + path; color: "#8b95a5"; elide: Text.ElideMiddle; Layout.fillWidth: true; font.pixelSize: 11 }
-                            }
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label { text: "Biblioteca"; color: "#d7dde7"; font.bold: true }
+                        Item { Layout.fillWidth: true }
+                        Label { text: "Ordenar"; color: "#9aa4b2"; font.pixelSize: 11 }
+                        ComboBox {
+                            model: ["title", "type", "path"]
+                            currentIndex: Math.max(0, model.indexOf(wallpaperModel.sortMode))
+                            onActivated: wallpaperModel.sortMode = currentText
                         }
-                        MouseArea {
-                            id: mouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: {
-                                root.selectedPath = path
-                                root.selectedTitle = title
-                                root.selectedPreview = preview
-                                root.selectedType = typeName
-                                daemon.loadProperties(path)
-                            }
-                        }
-                        Button {
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 4
-                            width: 28; height: 28
-                            padding: 0
-                            text: isFavorite ? "★" : "☆"
-                            ToolTip.visible: hovered
-                            ToolTip.text: isFavorite ? "Remover dos favoritos" : "Adicionar aos favoritos"
-                            onClicked: daemon.toggleFavorite(path)
-                            background: Rectangle { color: "#1b1f27"; radius: 4; border.color: "#3b4557" }
+                        Label { text: "Por página"; color: "#9aa4b2"; font.pixelSize: 11 }
+                        ComboBox {
+                            model: [12, 24, 48, 96]
+                            currentIndex: Math.max(0, model.indexOf(wallpaperModel.pageSize))
+                            onActivated: wallpaperModel.pageSize = Number(currentText)
                         }
                     }
-                    ScrollBar.vertical: ScrollBar {}
-                }
-                Label {
-                    anchors.centerIn: parent
-                    visible: list.count === 0
-                    text: daemon.wallpaperCount === 0
-                          ? "Nenhum wallpaper encontrado na Steam Workshop"
-                          : "Nenhum resultado para os filtros atuais"
-                    color: "#6f7a8a"
+
+                    ListView {
+                        id: list
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: wallpaperModel
+                        spacing: 6
+                        delegate: Rectangle {
+                            width: list.width
+                            height: 64
+                            radius: 6
+                            color: root.selectedPath === path ? "#2b3a55" : (mouse.containsMouse ? "#232834" : "transparent")
+                            border.color: root.selectedPath === path ? "#5b8def" : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 10
+                                Rectangle {
+                                    width: 84; height: 48; radius: 4; color: "#0f1115"; clip: true
+                                    Image {
+                                        anchors.right: parent.right; anchors.top: parent.top
+                                        width: 16; height: 16
+                                        source: isFavorite ? "star.png" : ""
+                                        visible: isFavorite
+                                    }
+                                    Image {
+                                        anchors.fill: parent
+                                        fillMode: Image.PreserveAspectCrop
+                                        source: preview ? "file://" + preview : ""
+                                        asynchronous: true
+                                        visible: preview !== ""
+                                    }
+                                    Label {
+                                        anchors.centerIn: parent
+                                        visible: preview === ""
+                                        text: typeName
+                                        color: "#6f7a8a"
+                                        font.pixelSize: 10
+                                    }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label { text: title; color: "#eef2f7"; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 13 }
+                                    Label { text: (typeName || "unknown") + "  •  " + path; color: "#8b95a5"; elide: Text.ElideMiddle; Layout.fillWidth: true; font.pixelSize: 11 }
+                                }
+                            }
+                            MouseArea {
+                                id: mouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    root.selectedPath = path
+                                    root.selectedTitle = title
+                                    root.selectedPreview = preview
+                                    root.selectedType = typeName
+                                    daemon.loadProperties(path)
+                                }
+                            }
+                            Button {
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 4
+                                width: 28; height: 28
+                                padding: 0
+                                text: isFavorite ? "★" : "☆"
+                                ToolTip.visible: hovered
+                                ToolTip.text: isFavorite ? "Remover dos favoritos" : "Adicionar aos favoritos"
+                                onClicked: daemon.toggleFavorite(path)
+                                background: Rectangle { color: "#1b1f27"; radius: 4; border.color: "#3b4557" }
+                            }
+                        }
+                        ScrollBar.vertical: ScrollBar {}
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: list.count === 0
+                        text: daemon.wallpaperCount === 0
+                              ? "Nenhum wallpaper encontrado na Steam Workshop"
+                              : "Nenhum resultado para os filtros atuais"
+                        color: "#6f7a8a"
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Button { text: "◀"; enabled: wallpaperModel.page > 0; onClicked: wallpaperModel.previousPage() }
+                        Label {
+                            text: "Página " + (wallpaperModel.page + 1) + " / " + wallpaperModel.totalPages
+                                  + "  (" + wallpaperModel.resultCount + " resultados)"
+                            color: "#9aa4b2"
+                        }
+                        Button { text: "▶"; enabled: wallpaperModel.page < (wallpaperModel.totalPages - 1); onClicked: wallpaperModel.nextPage() }
+                        Item { Layout.fillWidth: true }
+                        Label { text: "Status: " + daemon.status; color: "#8b95a5"; elide: Text.ElideRight; Layout.fillWidth: true }
+                    }
                 }
             }
 

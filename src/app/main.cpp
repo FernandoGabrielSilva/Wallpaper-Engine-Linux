@@ -1,4 +1,8 @@
+#include "app/SingleInstance.h"
+#include "app/TrayController.h"
 #include "app/WallpaperModel.h"
+#include "app/WindowLifecycle.h"
+#include "core/AutostartManager.h"
 #include "core/Config.h"
 #include "core/HyprlandIpc.h"
 #include "core/Logger.h"
@@ -6,17 +10,19 @@
 #include "core/Paths.h"
 #include "daemon/WallpaperDaemon.h"
 
+#include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFileInfo>
-#include <QGuiApplication>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
-#include <QStandardPaths>
+#include <QQuickWindow>
+#include <QSystemTrayIcon>
+#include <QTimer>
 
 #include <QtGlobal>
-#include <QTimer>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -51,7 +57,9 @@ static int runDiagnostics(const AppConfig& cfg) {
     };
 
     const QFileInfo engine(cfg.engineBinary);
-    check(engine.exists() && engine.isExecutable(), "engine binary", cfg.engineBinary);
+    check(engine.exists() && engine.isExecutable(), "external engine binary", cfg.engineBinary);
+    const QString nativeBin = cfg.nativeEngineBinary.isEmpty() ? QDir(QCoreApplication::applicationDirPath()).filePath("lwe-engine") : cfg.nativeEngineBinary;
+    warn(QFileInfo(nativeBin).isExecutable(), "native engine binary", nativeBin);
     const QString assets = cfg.assetsDir.isEmpty()
         ? QDir::homePath() + "/.local/share/Steam/steamapps/common/wallpaper_engine/assets"
         : cfg.assetsDir;
@@ -74,22 +82,30 @@ static int runDiagnostics(const AppConfig& cfg) {
           qgetenv("WAYLAND_DISPLAY").isEmpty() ? "unset" : QString::fromUtf8(qgetenv("WAYLAND_DISPLAY")));
     check(HyprlandIpc::isAvailable(), "Hyprland event socket",
           HyprlandIpc::isAvailable() ? HyprlandIpc::socketPath() : "unavailable (fullscreen pause disabled)");
+    warn(QSystemTrayIcon::isSystemTrayAvailable(), "system tray", QSystemTrayIcon::isSystemTrayAvailable() ? "available" : "unavailable");
+    warn(AutostartManager::isEnabled(), "autostart", AutostartManager::isEnabled() ? AutostartManager::desktopFilePath() : "disabled");
 
     fprintf(stdout, "%d issue(s) found\n", issues);
     return issues == 0 ? 0 : 1;
 }
 
+static QQuickWindow* findMainWindow(QQmlApplicationEngine& engine) {
+    const auto roots = engine.rootObjects();
+    for (QObject* obj : roots) {
+        if (auto* win = qobject_cast<QQuickWindow*>(obj)) return win;
+    }
+    return nullptr;
+}
+
 int main(int argc, char* argv[]) {
     qInstallMessageHandler(qtMessageHandler);
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setOrganizationName("linux-wallpaper-engine");
-    QGuiApplication::setApplicationName("Linux Wallpaper Engine");
-    QGuiApplication::setApplicationVersion("0.1.0");
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("linux-wallpaper-engine");
+    QApplication::setApplicationName("Linux Wallpaper Engine");
+    QApplication::setApplicationVersion("0.1.0");
+    QApplication::setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle("Basic");
 
-    // Quit gracefully on SIGTERM/SIGINT (e.g. `systemctl stop --user`) so the
-    // daemon destructor can stop its engine processes instead of orphaning them.
-    // The handler only sets a flag; a timer polls it on the event loop.
     std::signal(SIGTERM, handleTerminationSignal);
     std::signal(SIGINT, handleTerminationSignal);
     QTimer quitTimer;
@@ -105,6 +121,7 @@ int main(int argc, char* argv[]) {
     parser.addVersionOption();
     QCommandLineOption autostartOpt("autostart", "Restore saved per-monitor wallpapers on startup");
     QCommandLineOption headlessOpt("headless", "Run the daemon without the Qt Quick GUI");
+    QCommandLineOption backgroundOpt("background", "Start without showing the window");
     QCommandLineOption configOpt({"c", "config"}, "Path to config.json", "path");
     QCommandLineOption applyOpt("apply", "Apply a wallpaper path at startup", "path");
     QCommandLineOption outputOpt("output", "Output name for --apply (empty = window)", "output");
@@ -112,6 +129,7 @@ int main(int argc, char* argv[]) {
     QCommandLineOption listMonitorsOpt("list-monitors", "Print detected outputs and exit");
     parser.addOption(autostartOpt);
     parser.addOption(headlessOpt);
+    parser.addOption(backgroundOpt);
     parser.addOption(configOpt);
     parser.addOption(applyOpt);
     parser.addOption(outputOpt);
@@ -134,15 +152,35 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    // Single instance: hand off to existing GUI/daemon when present.
+    SingleInstance instance;
+    QJsonObject handoff;
+    handoff["action"] = parser.isSet(applyOpt) ? QStringLiteral("apply") : QStringLiteral("show");
+    if (parser.isSet(applyOpt)) {
+        handoff["path"] = parser.value(applyOpt);
+        handoff["output"] = parser.value(outputOpt);
+    }
+    if (!instance.tryAcquire()) {
+        if (SingleInstance::sendToPrimary(handoff)) {
+            Logger::info("app", "another instance is running; handoff sent");
+            return 0;
+        }
+        Logger::warn("app", "single-instance lock exists but handoff failed; continuing");
+    }
+
     WallpaperDaemon daemon(cfg);
     WallpaperModel model;
     QObject::connect(&daemon, &WallpaperDaemon::wallpapersChanged, [&]() {
         model.setProjects(daemon.wallpapers());
     });
+    model.setPageSize(cfg.pageSize);
     const QStringList initialFavorites = daemon.favorites();
     model.setFavorites(QSet<QString>(initialFavorites.begin(), initialFavorites.end()));
     QObject::connect(&daemon, &WallpaperDaemon::favoritesChanged, [&](const QStringList& favs) {
         model.setFavorites(QSet<QString>(favs.begin(), favs.end()));
+    });
+    QObject::connect(&daemon, &WallpaperDaemon::settingsChanged, [&]() {
+        model.setPageSize(daemon.config().pageSize);
     });
     daemon.scanLibrary();
 
@@ -158,6 +196,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Keep autostart desktop file in sync with config (no-op when unchanged by manager logic).
+    AutostartManager::setEnabled(cfg.startWithSystem, cfg.startInBackground, QCoreApplication::applicationFilePath());
+
     if (parser.isSet(headlessOpt)) return app.exec();
 
     QQmlApplicationEngine engine;
@@ -168,6 +209,54 @@ int main(int argc, char* argv[]) {
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule(QStringLiteral("LinuxWallpaperEngine"), QStringLiteral("Main"));
+
+    QQuickWindow* window = findMainWindow(engine);
+    TrayController tray(&daemon);
+    auto showWindow = [window]() {
+        if (!window) return;
+        window->show();
+        window->raise();
+        window->requestActivate();
+    };
+    auto hideWindow = [window]() { if (window) window->hide(); };
+    auto toggleWindow = [window, showWindow, hideWindow]() {
+        if (!window) return;
+        if (window->isVisible()) hideWindow();
+        else showWindow();
+    };
+    tray.setShowWindowCallback(toggleWindow);
+    tray.setHideWindowCallback(hideWindow);
+    tray.setOpenSettingsCallback(showWindow);
+    if (cfg.showTrayIcon) tray.show();
+
+    QObject::connect(&daemon, &WallpaperDaemon::settingsChanged, [&]() {
+        if (daemon.config().showTrayIcon) tray.show(); else tray.hide();
+    });
+
+    QObject::connect(&instance, &SingleInstance::messageReceived, [&](const QJsonObject& msg) {
+        const QString action = msg.value("action").toString();
+        if (action == "apply") {
+            const QString path = msg.value("path").toString();
+            const QString output = msg.value("output").toString();
+            if (!path.isEmpty()) {
+                daemon.loadProperties(path);
+                daemon.applyWallpaper(path, output);
+            }
+            showWindow();
+        } else {
+            showWindow();
+        }
+    });
+
+    const bool startBackground = parser.isSet(backgroundOpt)
+        || (parser.isSet(autostartOpt) && cfg.startInBackground)
+        || qEnvironmentVariableIsSet("LWE_BACKGROUND")
+        || (cfg.startInBackground && qEnvironmentVariableIsSet("LWE_AUTOSTART"));
+    if (startBackground) {
+        if (window) window->hide();
+    } else {
+        showWindow();
+    }
 
     return app.exec();
 }

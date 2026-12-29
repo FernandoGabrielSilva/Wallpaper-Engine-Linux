@@ -1,4 +1,5 @@
 #include "core/WallpaperResolver.h"
+#include "core/PkgMaterializer.h"
 #include "core/WallpaperProperties.h"
 #include <QDir>
 #include <QFileInfo>
@@ -27,6 +28,13 @@ QString WallpaperResolver::projectJsonFor(const QString& path) {
     if (!info.exists()) return {};
     if (info.isDir()) {
         const QString pj = QDir(info.absoluteFilePath()).filePath("project.json");
+        return QFileInfo::exists(pj) ? normalizeAbs(pj) : QString();
+    }
+    if (info.suffix().compare("pkg", Qt::CaseInsensitive) == 0) {
+        QString err;
+        const QString dir = PkgMaterializer::materialize(info.absoluteFilePath(), &err);
+        if (dir.isEmpty()) return {};
+        const QString pj = QDir(dir).filePath("project.json");
         return QFileInfo::exists(pj) ? normalizeAbs(pj) : QString();
     }
     if (info.fileName().compare("project.json", Qt::CaseInsensitive) == 0)
@@ -68,6 +76,30 @@ ResolvedWallpaper WallpaperResolver::resolve(const QString& path) {
     }
 
     // File path.
+    if (info.suffix().compare("pkg", Qt::CaseInsensitive) == 0) {
+        QString err;
+        const QString dir = PkgMaterializer::materialize(info.absoluteFilePath(), &err);
+        if (dir.isEmpty()) {
+            out.reason = err.isEmpty() ? "failed to materialize pkg" : err;
+            out.type = WallpaperType::Scene;
+            return out;
+        }
+        out.projectDir = normalizeAbs(dir);
+        const QString pj = QDir(out.projectDir).filePath("project.json");
+        if (!QFileInfo::exists(pj)) {
+            out.type = WallpaperType::Scene;
+            out.reason = "project.json not found in pkg";
+            return out;
+        }
+        out.projectJson = normalizeAbs(pj);
+        const WallpaperProject project = WallpaperProject::fromProjectJson(out.projectDir, false);
+        out.type = project.type == WallpaperType::Unknown ? WallpaperType::Scene : project.type;
+        out.mainFile = project.file;
+        if (!project.file.isEmpty()) out.absoluteMainFile = normalizeAbs(QDir(out.projectDir).filePath(project.file));
+        out.valid = !out.absoluteMainFile.isEmpty() && QFileInfo::exists(out.absoluteMainFile);
+        if (!out.valid && out.reason.isEmpty()) out.reason = "main file not found in pkg";
+        return out;
+    }
     if (info.fileName().compare("project.json", Qt::CaseInsensitive) == 0) {
         out.projectDir = normalizeAbs(info.absolutePath());
         out.projectJson = normalizeAbs(info.absoluteFilePath());

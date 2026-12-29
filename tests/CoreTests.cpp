@@ -1,5 +1,8 @@
 #include "app/WallpaperModel.h"
 #include "app/SingleInstance.h"
+#include "app/WindowLifecycle.h"
+#include "core/PkgReader.h"
+#include "core/TexReader.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -734,22 +737,34 @@ private slots:
         QCOMPARE(vid.type, lwe::WallpaperType::Video);
         QCOMPARE(vid.absoluteMainFile, QFileInfo(mp4).absoluteFilePath());
 
-        const QString pkgDir = dir.filePath("pkgproj");
-        QVERIFY(QDir().mkpath(pkgDir));
-        QFile pj2(pkgDir + "/project.json");
-        QVERIFY(pj2.open(QIODevice::WriteOnly));
-        pj2.write(R"({"title":"Pkg","type":"scene","file":"scene.pkg","general":{"properties":{"enabled":{"type":"bool","value":true}}}})");
-        pj2.close();
-        QFile pkg(pkgDir + "/scene.pkg");
+        const QString pkgPath = dir.filePath("scene.pkg");
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32((quint32)v.size()) + v; };
+        const QByteArray pkgProject = R"({"title":"Pkg","type":"scene","file":"scene.json","general":{"properties":{"enabled":{"type":"bool","value":true}}}})";
+        const QByteArray pkgScene = "{}";
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(2);
+        QByteArray data;
+        struct Rec { QByteArray name; quint32 off; quint32 size; };
+        QVector<Rec> recs;
+        recs.push_back({"project.json", (quint32)data.size(), (quint32)pkgProject.size()}); data += pkgProject;
+        recs.push_back({"scene.json", (quint32)data.size(), (quint32)pkgScene.size()}); data += pkgScene;
+        for (const Rec& r : recs) { table += str(r.name); table += u32(r.off); table += u32(r.size); }
+        QFile pkg(pkgPath);
         QVERIFY(pkg.open(QIODevice::WriteOnly));
-        pkg.write("PKGV");
+        pkg.write(table + data);
         pkg.close();
-        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkg.fileName().isEmpty() ? QString() : pkgDir + "/scene.pkg");
-        QVERIFY(pkgRes.valid);
+
+        const QByteArray oldCache = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", dir.filePath("cache").toUtf8());
+        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkgPath);
+        QVERIFY2(pkgRes.valid, qPrintable(pkgRes.reason));
         QCOMPARE(pkgRes.type, lwe::WallpaperType::Scene);
-        QCOMPARE(pkgRes.projectJson, QFileInfo(pkgDir + "/project.json").absoluteFilePath());
-        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgDir + "/scene.pkg");
+        QVERIFY(pkgRes.projectJson.endsWith("project.json"));
+        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgPath);
         QCOMPARE(pkgDefs.value("enabled"), QString("true"));
+        if (oldCache.isEmpty()) qunsetenv("XDG_CACHE_HOME"); else qputenv("XDG_CACHE_HOME", oldCache);
 
         const lwe::ResolvedWallpaper missing = lwe::WallpaperResolver::resolve(dir.filePath("nope"));
         QVERIFY(!missing.valid);
@@ -1038,6 +1053,381 @@ private slots:
         if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
         else qputenv("XDG_RUNTIME_DIR", oldRuntime);
         qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonBatteryFpsUpdatesWithoutRestart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QString psRoot = dir.filePath("power");
+        QDir().mkpath(QDir(psRoot).filePath("BAT0"));
+        auto writePs = [&](const QString& file, const QString& value) {
+            QFile f(QDir(psRoot).filePath("BAT0/" + file));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(value.toUtf8());
+        };
+        writePs("type", "Battery\n");
+        writePs("status", "Discharging\n");
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        const QByteArray oldPsRoot = qgetenv("LWE_POWER_SUPPLY_ROOT");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_POWER_SUPPLY_ROOT", psRoot.toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString pidFile = dir.filePath("pid.txt");
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(QString("#!/bin/sh\necho $$ > %1\nsleep 30\n").arg(pidFile).toUtf8());
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.fpsLimit = 60;
+        cfg.fpsOnBattery = 15;
+        cfg.pauseOnBattery = false;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_VERIFY(QFile::exists(pidFile));
+        QFile pf(pidFile); QVERIFY(pf.open(QIODevice::ReadOnly));
+        const qint64 pidBefore = pf.readAll().trimmed().toLongLong();
+        QVERIFY(pidBefore > 0);
+
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("runtime/linux-wallpaperengine/window.sock")));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client, &received]() {
+                received += client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        daemon.refreshPowerState();
+        QTRY_VERIFY(received.contains("\"cmd\":\"fps\""));
+        const QJsonObject o = QJsonDocument::fromJson(received.trimmed().split('\n').last()).object();
+        QCOMPARE(o.value("cmd").toString(), QString("fps"));
+        QCOMPARE(o.value("fps").toInt(), 15);
+
+        QFile pf2(pidFile); QVERIFY(pf2.open(QIODevice::ReadOnly));
+        const qint64 pidAfter = pf2.readAll().trimmed().toLongLong();
+        QCOMPARE(pidAfter, pidBefore);
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        if (oldPsRoot.isEmpty()) qunsetenv("LWE_POWER_SUPPLY_ROOT"); else qputenv("LWE_POWER_SUPPLY_ROOT", oldPsRoot);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonIdleAndLockPause() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.idlePauseSeconds = 60;
+        cfg.pauseOnLock = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_COMPARE(daemon.activeCount(), 1);
+
+        daemon.setLogindHintsForTests([]() { return true; }, []() { return false; });
+        daemon.refreshPowerState();
+        QVERIFY(daemon.isOutputPaused(""));
+
+        daemon.setLogindHintsForTests([]() { return false; }, []() { return true; });
+        daemon.refreshPowerState();
+        QVERIFY(daemon.isOutputPaused(""));
+
+        daemon.setLogindHintsForTests([]() { return false; }, []() { return false; });
+        daemon.refreshPowerState();
+        QVERIFY(!daemon.isOutputPaused(""));
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonAutomuteDoesNotChangeUserMuted() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("runtime/linux-wallpaperengine/window.sock")));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client, &received]() {
+                received += client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.muted = false;
+        cfg.volume = 80;
+        cfg.automuteOthers = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_COMPARE(daemon.activeCount(), 1);
+        daemon.setSinkInputsReaderForTests([]() {
+            return QVector<QVariantMap>{
+                QVariantMap{{"properties", QVariantMap{{"application.process.id", "99999"}}}, {"corked", false}}
+            };
+        });
+        daemon.refreshPowerState();
+        QTRY_VERIFY(received.contains("\"cmd\":\"volume\""));
+        QVERIFY(!daemon.config().muted); // user setting unchanged
+        QCOMPARE(daemon.config().volume, 80);
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void engineBackendBuildsNativeArgs() {
+        lwe::AppConfig cfg;
+        cfg.renderEngine = "native";
+        cfg.nativeEngineBinary = "/usr/bin/lwe-engine";
+        lwe::EngineBackend backend(cfg);
+        lwe::LaunchOptions opt;
+        opt.wallpaperPath = "/tmp/wp.mp4";
+        opt.screenRoot = "HDMI-A-1";
+        opt.layer = "background";
+        opt.fps = 30;
+        opt.volume = 70;
+        opt.muted = false;
+        opt.audioSensitivity = 1.5f;
+        opt.transition = "fade";
+        opt.transitionDurationMs = 900;
+        opt.transitionMode = "freeze";
+        opt.effectsJson = "{\"brightness\":1.0}";
+        opt.properties.insert("speed", "2");
+        opt.disableObjects = {"Layer A"};
+        const QStringList args = backend.buildArgs(opt);
+        QVERIFY(args.contains("/tmp/wp.mp4"));
+        QVERIFY(args.contains("--screen-root"));
+        QVERIFY(args.contains("HDMI-A-1"));
+        QVERIFY(args.contains("--fps"));
+        QVERIFY(args.contains("30"));
+        QVERIFY(args.contains("--volume"));
+        QVERIFY(args.contains("70"));
+        QVERIFY(args.contains("--audio-sensitivity"));
+        QVERIFY(args.contains("--effects"));
+        QVERIFY(args.contains("--disable-object"));
+        QVERIFY(args.contains("Layer A"));
+        QVERIFY(args.contains("--set-property"));
+        QVERIFY(args.contains("speed=2"));
+        QVERIFY(!args.contains("--silent"));
+    }
+
+    void engineBackendExternalArgsUnchanged() {
+        lwe::AppConfig cfg;
+        cfg.renderEngine = "external";
+        cfg.assetsDir = "/assets";
+        lwe::EngineBackend backend(cfg);
+        lwe::LaunchOptions opt;
+        opt.wallpaperPath = "/tmp/wp.mp4";
+        opt.screenRoot = "HDMI-A-1";
+        opt.layer = "background";
+        opt.fps = 30;
+        opt.volume = 70;
+        opt.muted = false;
+        opt.transition = "fade";
+        opt.transitionDurationMs = 900;
+        opt.transitionMode = "freeze";
+        opt.properties.insert("speed", "2");
+        const QStringList args = backend.buildArgs(opt);
+        QCOMPARE(args.mid(0, 4), (QStringList{"--assets-dir", "/assets", "/tmp/wp.mp4", "--screen-root"}));
+        QVERIFY(args.contains("--set-property"));
+        QVERIFY(!args.contains("--audio-sensitivity"));
+        QVERIFY(!args.contains("--disable-object"));
+        QVERIFY(!args.contains("--window"));
+    }
+
+    void controlClientSendCommandRequiresAckAndTimeout() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+        QDir().mkpath(lwe::Paths::controlSocketDir());
+        QLocalServer server;
+        QVERIFY(server.listen(lwe::ControlClient::socketPath("window")));
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = server.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); c->write("{\"ok\":true}\n"); c->flush(); c->disconnectFromServer(); });
+        });
+        QJsonObject reply;
+        QVERIFY(lwe::ControlClient::sendCommand("window", QJsonObject{{"cmd","pause"}}, &reply, 500));
+        QCOMPARE(reply.value("ok").toBool(), true);
+        server.close();
+        QFile::remove(lwe::ControlClient::socketPath("window"));
+
+        QLocalServer bad;
+        QVERIFY(bad.listen(lwe::ControlClient::socketPath("window")));
+        connect(&bad, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = bad.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); c->write("{\"ok\":false}\n"); c->flush(); c->disconnectFromServer(); });
+        });
+        QVERIFY(!lwe::ControlClient::sendCommand("window", QJsonObject{{"cmd","pause"}}, nullptr, 300));
+        bad.close();
+        QFile::remove(lwe::ControlClient::socketPath("window"));
+
+        QLocalServer hang;
+        QVERIFY(hang.listen(lwe::ControlClient::socketPath("window2")));
+        connect(&hang, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = hang.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); /* no reply */ });
+        });
+        QVERIFY(!lwe::ControlClient::sendCommand("window2", QJsonObject{{"cmd","pause"}}, nullptr, 100));
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+    }
+
+    void windowLifecycleTrayRules() {
+        QVERIFY(lwe::WindowLifecycle::shouldHideOnClose(true, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnClose(true, false));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnClose(false, true));
+        QVERIFY(lwe::WindowLifecycle::shouldHideOnMinimize(true, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(false, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(true, false));
+    }
+
+    void pkgReaderExtractsSyntheticPkgSafely() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pkgPath = dir.filePath("scene.pkg");
+
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32(v.size()) + v; };
+        const QByteArray scene = "{\"ok\":true}";
+        const QByteArray tex = "TEXDATA";
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(2);
+        QByteArray data;
+        struct Rec { QByteArray name; quint32 off; quint32 size; };
+        QVector<Rec> recs;
+        recs.push_back({"scene.json", (quint32)data.size(), (quint32)scene.size()}); data += scene;
+        recs.push_back({"materials/a.tex", (quint32)data.size(), (quint32)tex.size()}); data += tex;
+        for (const Rec& r : recs) {
+            table += str(r.name);
+            table += u32(r.off);
+            table += u32(r.size);
+        }
+        QFile pkg(pkgPath);
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write(table + data);
+        pkg.close();
+
+        lwe::PkgReader reader;
+        QString err;
+        QVERIFY2(reader.load(pkgPath, &err), qPrintable(err));
+        QCOMPARE(reader.version(), QString("PKGV0001"));
+        QCOMPARE(reader.entries().size(), 2);
+
+        const QString outDir = dir.filePath("out");
+        QVERIFY2(reader.extractTo(outDir, &err), qPrintable(err));
+        QFile outScene(outDir + "/scene.json");
+        QVERIFY(outScene.open(QIODevice::ReadOnly));
+        QCOMPARE(outScene.readAll(), scene);
+        QFile outTex(outDir + "/materials/a.tex");
+        QVERIFY(outTex.open(QIODevice::ReadOnly));
+        QCOMPARE(outTex.readAll(), tex);
+    }
+
+    void pkgReaderRejectsTraversal() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pkgPath = dir.filePath("bad.pkg");
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32(v.size()) + v; };
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(1);
+        table += str("../evil.txt");
+        table += u32(0);
+        table += u32(4);
+        QFile pkg(pkgPath);
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write(table + QByteArray("evil"));
+        pkg.close();
+        lwe::PkgReader reader;
+        QString err;
+        QVERIFY(!reader.load(pkgPath, &err));
+    }
+
+    void texReaderParsesUncompressedRgba8() {
+        auto u32 = [](quint32 v){ QByteArray b(4,'\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        QByteArray tex;
+        tex += QByteArray("TEXV0005"); tex += char(0);
+        tex += QByteArray("TEXI0001"); tex += char(0);
+        tex += u32(0); // unk
+        tex += u32(0); // flags
+        tex += u32(2); // tex width
+        tex += u32(2); // tex height
+        tex += u32(2); // img width
+        tex += u32(2); // img height
+        tex += u32(0); // format
+        tex += QByteArray("TEXB0004"); tex += char(0);
+        tex += u32(1); // imageCount
+        tex += u32(0); // unk
+        tex += u32(0); // unk
+        tex += u32(1); // mipCount
+        tex += u32(2); // mip w
+        tex += u32(2); // mip h
+        tex += u32(0); // not compressed
+        QByteArray pixels;
+        // 2x2 RGBA: red, green, blue, white
+        pixels += QByteArray::fromHex("ff0000ff");
+        pixels += QByteArray::fromHex("00ff00ff");
+        pixels += QByteArray::fromHex("0000ffff");
+        pixels += QByteArray::fromHex("ffffffff");
+        tex += u32(pixels.size()); // decompressed
+        tex += u32(pixels.size()); // compressed/stored
+        tex += pixels;
+
+        lwe::TexReader reader;
+        QString err;
+        QVERIFY2(reader.loadFromData(tex, &err), qPrintable(err));
+        QCOMPARE(reader.image().width(), 2);
+        QCOMPARE(reader.image().height(), 2);
+        QCOMPARE(reader.image().pixelColor(0,0), QColor(255,0,0,255));
+        QCOMPARE(reader.image().pixelColor(1,0), QColor(0,255,0,255));
     }
 };
 

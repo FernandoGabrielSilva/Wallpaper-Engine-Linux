@@ -1,9 +1,11 @@
 #include "daemon/WallpaperDaemon.h"
+#include "backend/ControlClient.h"
 #include "core/AutostartManager.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
 #include "core/PlaylistScheduler.h"
 #include "core/WallpaperResolver.h"
+#include "daemon/PauseRules.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -328,7 +330,7 @@ bool WallpaperDaemon::clearHistory() {
 
 void WallpaperDaemon::refreshSlotPause(MonitorSlot* slot) {
     if (!slot || !slot->process || !slot->process->isRunning() || !slot->process->ownsProcess()) return;
-    const bool shouldPause = m_paused || m_batteryPaused || m_fullscreenGlobal
+    const bool shouldPause = m_paused || m_batteryPaused || m_idlePaused || m_lockedPaused || m_fullscreenGlobal
         || m_fullscreenPausedOutputs.contains(slot->output);
     slot->process->setPaused(shouldPause);
 }
@@ -359,11 +361,21 @@ void WallpaperDaemon::setFullscreenForOutput(const QString& output, bool fullscr
 }
 
 bool WallpaperDaemon::refreshPowerState() {
-    const bool now = m_config.pauseOnBattery && PowerSupply::isOnBattery();
-    if (now == m_batteryPaused) return m_batteryPaused;
-    m_batteryPaused = now;
-    refreshAllSlotPauses();
-    setStatus(now ? "paused (battery)" : "resumed");
+    const bool onBattery = PowerSupply::isOnBattery();
+    const bool nowPaused = m_config.pauseOnBattery && onBattery;
+    if (nowPaused != m_batteryPaused) {
+        m_batteryPaused = nowPaused;
+        refreshAllSlotPauses();
+        setStatus(nowPaused ? "paused (battery)" : "resumed");
+    }
+
+    const int targetFps = PauseRules::effectiveFps(m_config.fpsLimit, onBattery, m_config.fpsOnBattery);
+    for (auto& [output, slot] : m_slots) {
+        if (!slot->process || !slot->process->isActive()) continue;
+        const QString key = EngineBackend(m_config).controlKeyFor(makeLaunchOptions(slot->currentWallpaper, output));
+        ControlClient::sendCommand(key, QJsonObject{{"cmd", "fps"}, {"fps", targetFps}});
+    }
+    refreshPolicyState();
     return m_batteryPaused;
 }
 
@@ -638,6 +650,52 @@ void WallpaperDaemon::reloadConfig() {
 
 QString WallpaperDaemon::engineBinary() const { return m_config.engineBinary; }
 
+
+
+void WallpaperDaemon::setLogindHintsForTests(std::function<bool()> idleHint, std::function<bool()> lockedHint) {
+    m_idleHintReader = std::move(idleHint);
+    m_lockedHintReader = std::move(lockedHint);
+}
+
+void WallpaperDaemon::setSinkInputsReaderForTests(std::function<QVector<QVariantMap>()> reader) {
+    m_sinkInputsReader = std::move(reader);
+}
+
+static bool readLogindBoolProperty(const char* prop) {
+    Q_UNUSED(prop);
+    return false;
+}
+
+void WallpaperDaemon::refreshPolicyState() {
+    bool idle = false;
+    bool locked = false;
+    if (m_idleHintReader) idle = m_idleHintReader();
+    else if (m_config.idlePauseSeconds > 0) idle = readLogindBoolProperty("IdleHint");
+    if (m_lockedHintReader) locked = m_lockedHintReader();
+    else if (m_config.pauseOnLock) locked = readLogindBoolProperty("LockedHint");
+
+    const bool nextIdle = m_config.idlePauseSeconds > 0 && idle;
+    const bool nextLocked = m_config.pauseOnLock && locked;
+    if (nextIdle != m_idlePaused || nextLocked != m_lockedPaused) {
+        m_idlePaused = nextIdle;
+        m_lockedPaused = nextLocked;
+        refreshAllSlotPauses();
+    }
+
+    QVector<QVariantMap> sinkInputs;
+    if (m_sinkInputsReader) sinkInputs = m_sinkInputsReader();
+    const bool wantMute = PauseRules::shouldAutomuteOthers(sinkInputs, static_cast<quint64>(QCoreApplication::applicationPid()), m_config.automuteOthers);
+    if (wantMute != m_automuteApplied) {
+        m_automuteApplied = wantMute;
+        const int vol = wantMute ? 0 : m_config.volume;
+        const bool muted = wantMute ? true : m_config.muted;
+        for (auto& [output, slot] : m_slots) {
+            if (!slot->process || !slot->process->isActive()) continue;
+            const QString key = EngineBackend(m_config).controlKeyFor(makeLaunchOptions(slot->currentWallpaper, output));
+            ControlClient::sendCommand(key, QJsonObject{{"cmd", "volume"}, {"volume", vol}, {"muted", muted}});
+        }
+    }
+}
 
 QVariantList WallpaperDaemon::playlists() const {
     return m_config.playlists;

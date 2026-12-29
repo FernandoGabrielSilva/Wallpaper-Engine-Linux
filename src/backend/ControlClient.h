@@ -30,6 +30,7 @@ public:
     static QString socketPath(const QString& key);
     // Returns true when a live instance accepted the request.
     static bool tryHandoff(const QString& key, const EngineSwitchRequest& request, QString* error = nullptr);
+    static bool sendCommand(const QString& key, const QJsonObject& cmd, QJsonObject* reply = nullptr, int timeoutMs = 1500);
     static QByteArray encodeRequest(const EngineSwitchRequest& request);
     static QStringList transitionNames();
     static int transitionIndex(const QString& name);

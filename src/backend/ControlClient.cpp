@@ -1,6 +1,8 @@
 #include "backend/ControlClient.h"
 #include "core/Paths.h"
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -94,4 +96,40 @@ bool ControlClient::tryHandoff(const QString& key, const EngineSwitchRequest& re
     return true;
 }
 
+
+bool ControlClient::sendCommand(const QString& key, const QJsonObject& cmd, QJsonObject* reply, int timeoutMs) {
+    const QString path = socketPath(key);
+    QLocalSocket sock;
+    sock.connectToServer(path);
+    if (!sock.waitForConnected(timeoutMs)) return false;
+    const QByteArray payload = QJsonDocument(cmd).toJson(QJsonDocument::Compact) + "\n";
+    if (sock.write(payload) != payload.size() || !sock.waitForBytesWritten(timeoutMs)) {
+        sock.disconnectFromServer();
+        return false;
+    }
+    QByteArray line;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeoutMs) {
+        if (sock.bytesAvailable() > 0 || sock.waitForReadyRead(20)) {
+            line += sock.readAll();
+            const int nl = line.indexOf('\n');
+            if (nl >= 0) { line = line.left(nl); break; }
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        if (sock.state() != QLocalSocket::ConnectedState && sock.bytesAvailable() <= 0) {
+            line += sock.readAll();
+            break;
+        }
+    }
+    if (line.isEmpty()) line = sock.readAll();
+    sock.disconnectFromServer();
+    const int nl = line.indexOf('\n');
+    const QByteArray payloadLine = (nl >= 0 ? line.left(nl) : line).trimmed();
+    const QJsonDocument doc = QJsonDocument::fromJson(payloadLine);
+    if (!doc.isObject()) return false;
+    const QJsonObject obj = doc.object();
+    if (reply) *reply = obj;
+    return obj.value("ok").toBool(false);
+}
 } // namespace lwe

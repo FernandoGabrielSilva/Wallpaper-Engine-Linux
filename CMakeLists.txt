@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network Widgets)
 
 qt_policy(SET QTP0001 NEW)
 
@@ -21,6 +21,9 @@ add_library(lwe_core STATIC
     src/core/WallpaperProject.cpp
     src/core/WallpaperProperties.cpp
     src/core/WallpaperResolver.cpp
+    src/core/PkgReader.cpp
+    src/core/PkgMaterializer.cpp
+    src/core/TexReader.cpp
     src/core/PlaylistScheduler.cpp
     src/core/AutostartManager.cpp
     src/steam/SteamLibraryScanner.cpp
@@ -32,9 +35,19 @@ add_library(lwe_core STATIC
     src/app/WallpaperModel.cpp
     src/app/PropertyModel.cpp
     src/app/SingleInstance.cpp
+    src/app/WindowLifecycle.cpp
+    src/app/TrayController.cpp
 )
 target_include_directories(lwe_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LZ4 IMPORTED_TARGET liblz4 QUIET)
+endif()
+target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Widgets)
+if(TARGET PkgConfig::LZ4)
+    target_link_libraries(lwe_core PUBLIC PkgConfig::LZ4)
+    target_compile_definitions(lwe_core PUBLIC LWE_HAVE_LZ4=1)
+endif()
 
 qt_add_executable(linux-wallpaper-engine
     src/app/main.cpp
@@ -49,7 +62,7 @@ qt_add_qml_module(linux-wallpaper-engine
     RESOURCES
         src/app/star.png
 )
-target_link_libraries(linux-wallpaper-engine PRIVATE lwe_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(linux-wallpaper-engine PRIVATE lwe_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets)
 
 enable_testing()
 find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -57,4 +70,75 @@ add_executable(lwe_tests tests/CoreTests.cpp)
 target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
 add_test(NAME core COMMAND lwe_tests)
 
+# --- Native engine (lwe-engine) ---
+find_package(Qt6 COMPONENTS Multimedia QUIET)
+find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
+if(TARGET Qt6::Multimedia)
+    qt_add_executable(lwe-engine
+        src/engine/main.cpp
+        src/engine/SceneDocument.cpp
+    )
+    qt_add_qml_module(lwe-engine
+        URI LweEngine
+        VERSION 1.0
+        QML_FILES
+            src/engine/qml/EngineRoot.qml
+            src/engine/qml/WebView.qml
+        RESOURCE_PREFIX /lwe/engine
+    )
+    target_include_directories(lwe-engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(lwe-engine PRIVATE
+        lwe_core
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Multimedia
+    )
+    if(TARGET Qt6::WebEngineQuick)
+        target_link_libraries(lwe-engine PRIVATE Qt6::WebEngineQuick)
+        target_compile_definitions(lwe-engine PRIVATE LWE_HAVE_WEBENGINE=1)
+    endif()
+endif()
+
+# --- Native Wayland layer-shell plugin (optional build when QtWayland private headers exist) ---
+find_package(Qt6 COMPONENTS WaylandClient QUIET)
+find_package(Qt6 COMPONENTS WaylandClientPrivate QUIET)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(WaylandClientPkg IMPORTED_TARGET wayland-client QUIET)
+endif()
+if(TARGET Qt6::WaylandClientPrivate AND TARGET PkgConfig::WaylandClientPkg)
+    if(NOT TARGET Wayland::Scanner)
+        find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner)
+        if(WAYLAND_SCANNER_EXECUTABLE)
+            add_executable(Wayland::Scanner IMPORTED GLOBAL)
+            set_target_properties(Wayland::Scanner PROPERTIES IMPORTED_LOCATION "${WAYLAND_SCANNER_EXECUTABLE}")
+        endif()
+    endif()
+    if(TARGET Wayland::Scanner)
+        add_library(lwe-layer-shell MODULE
+            src/engine/layershell/layershell.cpp
+            src/engine/layershell/plugin.cpp
+            src/engine/layershell/plugin.json
+        )
+        set_target_properties(lwe-layer-shell PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/wayland-shell-integration"
+            OUTPUT_NAME "lwe-layer-shell"
+        )
+        target_include_directories(lwe-layer-shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        qt6_generate_wayland_protocol_client_sources(lwe-layer-shell
+            FILES ${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml
+        )
+        target_link_libraries(lwe-layer-shell PRIVATE Qt6::Core Qt6::Gui Qt6::WaylandClientPrivate PkgConfig::WaylandClientPkg)
+
+        add_executable(lwe_layershell_tests tests/layershell/LayerShellPluginTests.cpp)
+        target_link_libraries(lwe_layershell_tests PRIVATE Qt6::Core Qt6::Test)
+        target_compile_definitions(lwe_layershell_tests PRIVATE LWE_LAYER_SHELL_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins/wayland-shell-integration")
+        add_test(NAME layer_shell COMMAND lwe_layershell_tests)
+    endif()
+endif()
+
 install(TARGETS linux-wallpaper-engine RUNTIME DESTINATION bin)
+if(TARGET lwe-engine)
+    install(TARGETS lwe-engine RUNTIME DESTINATION bin)
+endif()
+if(TARGET lwe-layer-shell)
+    install(TARGETS lwe-layer-shell LIBRARY DESTINATION lib/qt6/plugins/wayland-shell-integration)
+endif()
