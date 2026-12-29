@@ -55,6 +55,14 @@ This matrix is factual. Do not mark `done` without tests or a reproducible manua
 | Quick effects (brightness/contrast/saturation/hue/zoom/offset/flip) | planned | Specified. |
 | Per-scene object disable | planned | Specified. |
 
+## Current implementation status (2026-12-29, branch feat/native-engine)
+
+- Native runtime `lwe-engine` exists (Qt6/QML): window mode, control socket JSON, basic image/video/web playback, basic static scene layer rendering from `.pkg`/scene.json (materialized to cache), `.tex` decode (RGBA8/RG8/R8/DXT1/DXT5/BC2/LZ4 subset) with cache PNG.
+- `PkgArchive`/`PkgReader` extract `.pkg` to cache only; no Workshop writes.
+- `lwe-layer-shell` Qt Wayland plugin exists (wlr-layer-shell protocol); protocol smoke test with isolated compositor is still pending.
+- Audio spectrum/MPRIS: parsing/helpers and safe start/stop present; real PulseAudio/FFTW capture not fully wired.
+- Not yet full parity: particles/effects/scripts full scene runtime, web property shim, transitions/effects applied in QML runtime, isolated weston smoke, packaging CI.
+
 ## Packaging / distribution
 
 | Artifact | Status | Notes |

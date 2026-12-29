@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BINARY="$ROOT_DIR/build/linux-wallpaper-engine"
+ENGINE_BINARY="$ROOT_DIR/build/lwe-engine"
+LAYER_PLUGIN="$ROOT_DIR/build/plugins/wayland-shell-integration/liblwe-layer-shell.so"
 
 MODE="user"
 PREFIX="${HOME}/.local"
@@ -47,7 +49,7 @@ install_user() {
 
     if [[ $UNINSTALL -eq 1 ]]; then
         systemctl --user disable --now linux-wallpaper-engine.service 2>/dev/null || true
-        rm -f "$bin_dir/linux-wallpaper-engine" "$app_dir/linux-wallpaper-engine.desktop" "$target_service"
+        rm -f "$bin_dir/linux-wallpaper-engine" "$bin_dir/lwe-engine" "$app_dir/linux-wallpaper-engine.desktop" "$target_service" "$target_prefix/lib/qt6/plugins/wayland-shell-integration/liblwe-layer-shell.so"
         echo "Removed user installation."
         return
     fi
@@ -55,6 +57,10 @@ install_user() {
     [[ -x "$BINARY" ]] || { echo "Binary not found or not executable: $BINARY (build first)" >&2; exit 1; }
     mkdir -p "$bin_dir" "$app_dir" "$unit_dir"
     install -m 0755 "$BINARY" "$bin_dir/linux-wallpaper-engine"
+    if [[ -x "$ENGINE_BINARY" ]]; then install -m 0755 "$ENGINE_BINARY" "$bin_dir/lwe-engine"; fi
+    if [[ -f "$LAYER_PLUGIN" ]]; then mkdir -p "$abs_prefix/lib/qt6/plugins/wayland-shell-integration"; if [[ -n "$DESTDIR" ]]; then mkdir -p "$stage$abs_prefix/lib/qt6/plugins/wayland-shell-integration"; install -m 0755 "$LAYER_PLUGIN" "$stage$abs_prefix/lib/qt6/plugins/wayland-shell-integration/liblwe-layer-shell.so"; else mkdir -p "$abs_prefix/lib/qt6/plugins/wayland-shell-integration"; install -m 0755 "$LAYER_PLUGIN" "$abs_prefix/lib/qt6/plugins/wayland-shell-integration/liblwe-layer-shell.so"; fi; fi
+    if [[ -x "$ENGINE_BINARY" ]]; then install -m 0755 "$ENGINE_BINARY" "$bin_dir/lwe-engine"; fi
+    if [[ -f "$LAYER_PLUGIN" ]]; then mkdir -p "$target_prefix/lib/qt6/plugins/wayland-shell-integration"; install -m 0755 "$LAYER_PLUGIN" "$target_prefix/lib/qt6/plugins/wayland-shell-integration/liblwe-layer-shell.so"; fi
     install -m 0644 "$SCRIPT_DIR/linux-wallpaper-engine.desktop" "$app_dir/linux-wallpaper-engine.desktop"
     sed "s|%PREFIX%|$target_prefix|g" "$SCRIPT_DIR/linux-wallpaper-engine.service" > "$target_service"
     echo "Installed user files in $bin_dir, $app_dir, $unit_dir"
@@ -82,7 +88,7 @@ install_prefix() {
     fi
 
     if [[ $UNINSTALL -eq 1 ]]; then
-        rm -f "$bin_dir/linux-wallpaper-engine" "$app_dir/linux-wallpaper-engine.desktop" "$unit_dir/linux-wallpaper-engine.service"
+        rm -f "$bin_dir/linux-wallpaper-engine" "$bin_dir/lwe-engine" "$app_dir/linux-wallpaper-engine.desktop" "$unit_dir/linux-wallpaper-engine.service" "$abs_prefix/lib/qt6/plugins/wayland-shell-integration/liblwe-layer-shell.so"
         echo "Removed files under $abs_prefix."
         return
     fi
