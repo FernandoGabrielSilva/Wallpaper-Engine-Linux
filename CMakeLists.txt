@@ -70,13 +70,27 @@ add_executable(lwe_tests tests/CoreTests.cpp)
 target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
 add_test(NAME core COMMAND lwe_tests)
 
+# --- Engine core (plan Task 14+) ---
+add_library(lwe_engine_core STATIC
+    src/engine/pkg/PkgArchive.cpp
+    src/engine/SceneDocument.cpp
+)
+target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui)
+
+add_executable(lwe_engine_tests
+    tests/engine/PkgArchiveTests.cpp
+)
+target_include_directories(lwe_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_engine_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME engine_core COMMAND lwe_engine_tests)
+
 # --- Native engine (lwe-engine) ---
 find_package(Qt6 COMPONENTS Multimedia QUIET)
 find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
 if(TARGET Qt6::Multimedia)
     qt_add_executable(lwe-engine
         src/engine/main.cpp
-        src/engine/SceneDocument.cpp
     )
     qt_add_qml_module(lwe-engine
         URI LweEngine
@@ -89,6 +103,7 @@ if(TARGET Qt6::Multimedia)
     target_include_directories(lwe-engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(lwe-engine PRIVATE
         lwe_core
+        lwe_engine_core
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Multimedia
     )
     if(TARGET Qt6::WebEngineQuick)
