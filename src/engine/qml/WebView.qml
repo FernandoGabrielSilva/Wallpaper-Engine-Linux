@@ -58,4 +58,16 @@ WebEngineView {
             + "if (window.wallpaperMediaPlaybackListener) { window.wallpaperMediaPlaybackListener({state:" + st + "}); }"
             + "} catch(e) { console.log(e); }");
     }
+
+    function pushAudio(bands) {
+        try {
+            const arr = Array.isArray(bands) ? bands : []
+            // WE format: 64 left + 64 right; we send mono duplicated
+            const left = arr.slice(0, 64)
+            while (left.length < 64) left.push(0)
+            const right = left.slice()
+            const payload = JSON.stringify(left.concat(right))
+            runJavaScript("try { if (window.__lweAudioCb) window.__lweAudioCb(" + payload + "); if (window.wallpaperAudioListener) window.wallpaperAudioListener(" + payload + "); } catch(e) {}")
+        } catch (e) {}
+    }
 }

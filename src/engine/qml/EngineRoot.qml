@@ -124,6 +124,12 @@ Window {
         }
     }
 
+    function pushAudio(bands) {
+        if (root.kind === "web" && webLoader.item && webLoader.item.pushAudio) {
+            webLoader.item.pushAudio(bands)
+        }
+    }
+
     onPausedChanged: {
         if (root.kind === "video") {
             if (root.paused) player.pause(); else player.play();

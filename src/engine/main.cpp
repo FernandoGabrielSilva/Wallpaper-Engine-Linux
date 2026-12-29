@@ -2,6 +2,7 @@
 #include "core/Logger.h"
 #include "core/Paths.h"
 #include "EngineControlServer.h"
+#include "audio/AudioSpectrum.h"
 #include "audio/MprisMonitor.h"
 #include "web/WebLocalServer.h"
 #include "core/PkgMaterializer.h"
@@ -248,7 +249,6 @@ int main(int argc, char* argv[]) {
         engine.rootContext()->setContextProperty("mprisArtist", meta.artist);
         engine.rootContext()->setContextProperty("mprisAlbum", meta.album);
         engine.rootContext()->setContextProperty("mprisStatus", meta.playbackStatus);
-        // Push to web shim if loaded
         const auto roots = engine.rootObjects();
         if (!roots.isEmpty()) {
             QMetaObject::invokeMethod(roots.first(), "pushMpris",
@@ -259,6 +259,19 @@ int main(int argc, char* argv[]) {
         }
     });
     mpris.start();
+
+    lwe::AudioSpectrum audio;
+    audio.setSensitivity(static_cast<float>(parser.value(sensitivityOpt).toDouble()));
+    QObject::connect(&audio, &lwe::AudioSpectrum::bandsUpdated, &engine, [&](const QVector<float>& bands) {
+        QVariantList list;
+        list.reserve(bands.size());
+        for (float v : bands) list.push_back(v);
+        const auto roots = engine.rootObjects();
+        if (!roots.isEmpty()) {
+            QMetaObject::invokeMethod(roots.first(), "pushAudio", Q_ARG(QVariant, QVariant(list)));
+        }
+    });
+    if (!parser.isSet(silentOpt)) audio.start();
 
     engine.rootContext()->setContextProperty("mprisTitle", QString());
     engine.rootContext()->setContextProperty("mprisArtist", QString());
