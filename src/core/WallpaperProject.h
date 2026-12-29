@@ -6,7 +6,7 @@
 
 namespace lwe {
 
-enum class WallpaperType { Unknown, Scene, Video, Web, Application };
+enum class WallpaperType { Unknown, Scene, Video, Web, Application, Image };
 
 QString wallpaperTypeName(WallpaperType type);
 WallpaperType wallpaperTypeFromString(const QString& s);

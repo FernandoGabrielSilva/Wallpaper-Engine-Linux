@@ -15,10 +15,12 @@ public:
     static QString controlSocketPath(const QString& key);
 
     static QString defaultEngineBinary();
+    static QString defaultAssetsDir();
     static QStringList defaultWorkshopRoots();
     static QString defaultSteamRoot();
     // Parses Steam's libraryfolders.vdf (read-only) and returns library paths.
     static QStringList parseLibraryFolders(const QByteArray& vdf);
+    static QString findAssetsDirIn(const QStringList& roots);
 };
 
 } // namespace lwe

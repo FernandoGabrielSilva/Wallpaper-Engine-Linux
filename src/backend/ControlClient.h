@@ -31,6 +31,8 @@ public:
     // Returns true when a live instance accepted the request.
     static bool tryHandoff(const QString& key, const EngineSwitchRequest& request, QString* error = nullptr);
     static QByteArray encodeRequest(const EngineSwitchRequest& request);
+    static QStringList transitionNames();
+    static int transitionIndex(const QString& name);
 };
 
 } // namespace lwe
