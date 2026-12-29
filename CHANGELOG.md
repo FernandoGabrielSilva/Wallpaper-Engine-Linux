@@ -6,6 +6,11 @@ The format is based on Keep a Changelog, and versions follow Semantic Versioning
 
 ## [Unreleased]
 
+### Added
+- Rust workspace foundation (`lwe-core`, `lwe-cli`, `lwe-render`) with PKG/project/scene/TEX parsing and a wgpu renderer prototype that can produce a PNG from Bunk scene layers.
+- Universal library diagnostic in Rust (`lwe-cli scan|diagnose`) detecting project kinds, pkg resources, effects, and support gaps across local Steam Workshop library.
+- Architecture/compatibility/roadmap docs updated with real audit numbers (250 local projects).
+
 ### Added (in progress, feat/native-engine)
 - Native `lwe-engine` runtime scaffold (window/layer-shell args, control socket, image/video/web/scene-static rendering).
 - Pkg/Tex decoders and cache-only `.pkg` materialization.

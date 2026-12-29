@@ -1,14 +1,21 @@
 # Roadmap
 
-## 2026-12-29 (audit + Rust foundation)
-- [x] Audit architecture and Bunk diagnosis.
+## 2026-12-29 (universal audit + Rust foundation)
+- [x] Technical architecture audit (Rust vs C++/external paths) documented.
+- [x] Universal library audit via Rust diagnostic (`lwe-cli diagnose`) on local Steam Workshop (250 projects: 168 scene / 72 video / 2 web / 8 unknown).
+- [x] Capability inventory: PKG/TEX/shaders/effects/particles/audio/model/material prevalence + top effects extracted.
 - [x] Rust workspace (`lwe-core`, `lwe-cli`, `lwe-render`) compiles.
 - [x] Rust PKG inspect on real Bunk (`PKGV0022`, 93 entries).
 - [x] Rust TEX decoder (TEXB0003/0004 + LZ4 + DXT1/DXT5/RGBA/RG8/R8) initial.
 - [x] Rust/wgpu prototype renders Bunk basic image layers to PNG (no C++ renderer).
-- [ ] Full Bunk visual parity (effects/util layers/particles/masks/shaders).
-- [ ] Rust renderer window + Wayland integration.
-- [ ] Migrate runtime from C++ engine to Rust engine.
+- [ ] Universal typed scene graph (scene/model/material/effect/particle/property).
+- [ ] Full TEX format coverage + tests against real library samples.
+- [ ] Effect registry + render passes (blur/blend/mask/color/opacity/water/shake/etc.).
+- [ ] Particles/animation/audio-reactive properties.
+- [ ] Video/Web backends in Rust runtime.
+- [ ] Wayland/X11 output from Rust runtime.
+- [ ] Migrate UI/daemon control to Rust core.
+- [ ] Full Bunk visual parity (regression target, not sole target).
 
 
 This root roadmap summarizes product direction. The detailed engineering backlog lives in `docs/roadmap.md`.
