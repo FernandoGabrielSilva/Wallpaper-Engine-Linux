@@ -2,6 +2,7 @@
 #include "core/Logger.h"
 #include "core/Paths.h"
 #include "EngineControlServer.h"
+#include "audio/MprisMonitor.h"
 #include "core/PkgMaterializer.h"
 #include "core/TexReader.h"
 #include "core/WallpaperResolver.h"
@@ -226,6 +227,19 @@ int main(int argc, char* argv[]) {
     }
 
     QQmlApplicationEngine engine;
+    lwe::MprisMonitor mpris;
+    QObject::connect(&mpris, &lwe::MprisMonitor::changed, &engine, [&](const lwe::MprisMetadata& meta) {
+        engine.rootContext()->setContextProperty("mprisTitle", meta.title);
+        engine.rootContext()->setContextProperty("mprisArtist", meta.artist);
+        engine.rootContext()->setContextProperty("mprisAlbum", meta.album);
+        engine.rootContext()->setContextProperty("mprisStatus", meta.playbackStatus);
+    });
+    mpris.start();
+
+    engine.rootContext()->setContextProperty("mprisTitle", QString());
+    engine.rootContext()->setContextProperty("mprisArtist", QString());
+    engine.rootContext()->setContextProperty("mprisAlbum", QString());
+    engine.rootContext()->setContextProperty("mprisStatus", QString());
     engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
     engine.rootContext()->setContextProperty("engineType", state.type);
     engine.rootContext()->setContextProperty("enginePaused", state.paused);
