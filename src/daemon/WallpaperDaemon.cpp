@@ -13,6 +13,10 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 
 namespace lwe {
 
@@ -26,9 +30,13 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::handleMonitorTopologyChange);
     m_hyprlandIpc.start();
     m_powerTimer.setInterval(5000);
-    connect(&m_powerTimer, &QTimer::timeout, this, [this]() { refreshPowerState(); });
+    connect(&m_powerTimer, &QTimer::timeout, this, [this]() {
+        refreshPowerState();
+        refreshHyprlandState();
+    });
     m_powerTimer.start();
     refreshPowerState();
+    QTimer::singleShot(0, this, [this]() { refreshHyprlandState(); });
     setStatus("ready");
 }
 
@@ -662,8 +670,17 @@ void WallpaperDaemon::setSinkInputsReaderForTests(std::function<QVector<QVariant
 }
 
 static bool readLogindBoolProperty(const char* prop) {
-    Q_UNUSED(prop);
-    return false;
+    QProcess proc;
+    proc.start(QStringLiteral("loginctl"),
+               {QStringLiteral("show-session"), QStringLiteral("self"),
+                QStringLiteral("-p"), QString::fromLatin1(prop), QStringLiteral("--value")});
+    if (!proc.waitForFinished(250)) {
+        proc.kill();
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) return false;
+    const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed().toLower();
+    return (out == QStringLiteral("yes") || out == QStringLiteral("true") || out == QStringLiteral("1"));
 }
 
 void WallpaperDaemon::refreshPolicyState() {
@@ -683,7 +700,29 @@ void WallpaperDaemon::refreshPolicyState() {
     }
 
     QVector<QVariantMap> sinkInputs;
-    if (m_sinkInputsReader) sinkInputs = m_sinkInputsReader();
+    if (m_sinkInputsReader) {
+        sinkInputs = m_sinkInputsReader();
+    } else if (m_config.automuteOthers) {
+        QProcess proc;
+        proc.start(QStringLiteral("pactl"), {QStringLiteral("list"), QStringLiteral("sink-inputs")});
+        if (proc.waitForFinished(300) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
+            const QStringList blocks = out.split(QStringLiteral("Sink Input #"), Qt::SkipEmptyParts);
+            for (const QString& b : blocks) {
+                QVariantMap m;
+                const QRegularExpression pidRe(QStringLiteral("application.process.id = \"?(\\d+)\"?"));
+                const QRegularExpression mediaRe(QStringLiteral("media.name = \"([^\"]*)\""));
+                const auto pidM = pidRe.match(b);
+                if (pidM.hasMatch()) m.insert("pid", pidM.captured(1).toULongLong());
+                const auto mediaM = mediaRe.match(b);
+                const QString media = mediaM.hasMatch() ? mediaM.captured(1).toLower() : QString();
+                m.insert("corked", b.contains("Corked: yes"));
+                m.insert("media", media);
+                m.insert("isVideo", media.contains("video") || media.contains("youtube") || media.contains("mpv") || media.contains("vlc"));
+                sinkInputs.push_back(m);
+            }
+        }
+    }
     const bool wantMute = PauseRules::shouldAutomuteOthers(sinkInputs, static_cast<quint64>(QCoreApplication::applicationPid()), m_config.automuteOthers);
     if (wantMute != m_automuteApplied) {
         m_automuteApplied = wantMute;
@@ -695,6 +734,24 @@ void WallpaperDaemon::refreshPolicyState() {
             ControlClient::sendCommand(key, QJsonObject{{"cmd", "volume"}, {"volume", vol}, {"muted", muted}});
         }
     }
+}
+
+bool WallpaperDaemon::screenshotOutput(const QString& output, const QString& filePath) {
+    const auto it = m_slots.find(output);
+    if (it == m_slots.end() || !it->second->process || !it->second->process->isActive()) {
+        emit error("no active wallpaper for output: " + output);
+        return false;
+    }
+    const QString key = EngineBackend(m_config).controlKeyFor(makeLaunchOptions(it->second->currentWallpaper, output));
+    QJsonObject reply;
+    const bool ok = ControlClient::sendCommand(key,
+        QJsonObject{{"cmd", "screenshot"}, {"path", filePath}}, &reply, 2000);
+    if (!ok || !reply.value("ok").toBool(false)) {
+        emit error("screenshot failed: " + reply.value("error").toString(QStringLiteral("no response")));
+        return false;
+    }
+    setStatus("screenshot saved: " + filePath);
+    return true;
 }
 
 QVariantList WallpaperDaemon::playlists() const {
@@ -741,5 +798,63 @@ bool WallpaperDaemon::nextPlaylistItem() {
         return applyToAll(next);
     }
     return false;
+}
+
+void WallpaperDaemon::refreshHyprlandState() {
+    if (!m_config.pauseOnFullscreen && !m_config.pauseOnMaximized) return;
+
+    QProcess proc;
+    proc.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("activewindow")});
+    if (!proc.waitForFinished(250)) {
+        proc.kill();
+        return;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) return;
+
+    const QJsonObject obj = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+    if (obj.isEmpty()) return;
+
+    const bool fullscreen = obj.value("fullscreen").toInt(0) > 0
+                            || obj.value("fullscreenMode").toInt(0) > 0;
+    const QString output = obj.value("monitor").toString();
+    m_activeWindowClass = obj.value("class").toString(m_activeWindowClass);
+
+    if (m_config.pauseOnFullscreen) {
+        if (fullscreen && fullscreenAppAllowed(m_activeWindowClass)) {
+            if (!output.isEmpty()) setFullscreenForOutput(output, true);
+            else onFullscreenChanged(true);
+        } else {
+            if (!output.isEmpty()) setFullscreenForOutput(output, false);
+            else onFullscreenChanged(false);
+        }
+    }
+
+    // Maximized fallback (Hyprland: fullscreenMode 1 can be maximize in some configs; also check "fullscreen" false but workspace has maximized window)
+    if (m_config.pauseOnMaximized) {
+        QProcess proc2;
+        proc2.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")});
+        if (proc2.waitForFinished(250) && proc2.exitStatus() == QProcess::NormalExit && proc2.exitCode() == 0) {
+            const QJsonArray clients = QJsonDocument::fromJson(proc2.readAllStandardOutput()).array();
+            bool anyMax = false;
+            for (const auto& v : clients) {
+                const QJsonObject c = v.toObject();
+                if (!c.value("mapped").toBool(true)) continue;
+                if (c.value("hidden").toBool(false)) continue;
+                const QString mon = c.value("monitor").toString();
+                // Heuristic: treat fullscreenMode==1 or floating false + large on active workspace as maximized? Better use explicit fullscreen/maximized hints.
+                const bool isMax = c.value("fullscreen").toInt(0) == 1; // Hyprland maximize mode
+                if (isMax && fullscreenAppAllowed(c.value("class").toString())) {
+                    if (output.isEmpty() || mon == output) { anyMax = true; break; }
+                }
+            }
+            // Only apply if no fullscreen already handled it.
+            if (anyMax && !fullscreen) {
+                setStatus("paused (maximized)");
+                m_paused = true;
+                refreshAllSlotPauses();
+                emit pausedChanged(m_paused);
+            }
+        }
+    }
 }
 } // namespace lwe

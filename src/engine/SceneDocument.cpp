@@ -68,7 +68,7 @@ static QString resolveObjectImage(const QString& sceneDir, const QJsonObject& ob
     return {};
 }
 
-bool SceneDocument::load(const QString& sceneJsonPath, QString* error) {
+bool SceneFileLoader::load(const QString& sceneJsonPath, QString* error) {
     m_layers.clear();
     QFile f(sceneJsonPath);
     if (!f.open(QIODevice::ReadOnly)) {
@@ -116,6 +116,10 @@ bool SceneDocument::load(const QString& sceneJsonPath, QString* error) {
         layer.x = ox - w / 2.0;
         layer.y = (m_sceneHeight - oy) - h / 2.0;
         layer.opacity = o.contains("alpha") ? o.value("alpha").toDouble(1.0) : 1.0;
+        // Angles are in radians in WE scene files (x,y,z) - use z for 2D rotation.
+        layer.rotation = vecN(o.value("angles"), 2, 0.0) * 180.0 / 3.14159265358979323846;
+        // Size already bakes scale; keep visual scale neutral.
+        layer.scale = 1.0;
 
         const QJsonValue vis = o.value("visible");
         if (vis.isBool()) layer.visible = vis.toBool(true);

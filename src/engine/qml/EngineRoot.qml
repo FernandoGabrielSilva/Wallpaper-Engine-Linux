@@ -15,10 +15,26 @@ Window {
     property real volume: Number(engineVolume)
     property bool muted: Boolean(engineMuted)
     property string scaling: String(engineScaling)
+    property real fxBrightness: 1.0
+    property real fxContrast: 1.0
+    property real fxSaturation: 1.0
+
+    property real mouseNormX: 0.5
+    property real mouseNormY: 0.5
 
     Rectangle {
         anchors.fill: parent
         color: "black"
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            onPositionChanged: (mouse) => {
+                root.mouseNormX = width > 0 ? mouse.x / width : 0.5
+                root.mouseNormY = height > 0 ? mouse.y / height : 0.5
+            }
+        }
 
         Image {
             id: img
@@ -46,8 +62,10 @@ Window {
             source: root.kind === "video" ? root.sourceUrl : ""
             videoOutput: videoOut
             audioOutput: AudioOutput {
+                id: audioOut
                 volume: root.muted ? 0 : root.volume
                 muted: root.muted
+                Behavior on volume { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             }
             loops: MediaPlayer.Infinite
             playbackRate: 1.0
@@ -73,16 +91,20 @@ Window {
             Repeater {
                 model: sceneLayers
                 delegate: Image {
-                    x: modelData.x
-                    y: modelData.y
-                    width: modelData.width
-                    height: modelData.height
-                    visible: modelData.visible
-                    opacity: modelData.opacity
-                    source: modelData.image
+                    x: modelData.x || 0
+                    y: modelData.y || 0
+                    width: modelData.width || 0
+                    height: modelData.height || 0
+                    visible: modelData.visible !== false
+                    opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
+                    rotation: modelData.rotation || 0
+                    scale: modelData.scale !== undefined ? modelData.scale : 1.0
+                    source: modelData.image || ""
                     fillMode: Image.Stretch
                     asynchronous: true
                     cache: true
+                    smooth: true
+                    mipmap: true
                 }
             }
         }
@@ -100,13 +122,47 @@ Window {
         }
     }
 
+    function applyProperties(propsJson) {
+        if (root.kind === "web" && webLoader.item) webLoader.item.applyProperties(propsJson)
+    }
+
+    function applyEffects(fxJson) {
+        try {
+            const fx = JSON.parse(fxJson)
+            root.fxBrightness = fx.brightness !== undefined ? Number(fx.brightness) : 1.0
+            root.fxContrast = fx.contrast !== undefined ? Number(fx.contrast) : 1.0
+            root.fxSaturation = fx.saturation !== undefined ? Number(fx.saturation) : 1.0
+        } catch (e) { console.log("bad effects json", e) }
+    }
+
+    function pushMpris(title, artist, album, status) {
+        if (root.kind === "web" && webLoader.item && webLoader.item.pushMpris) {
+            webLoader.item.pushMpris(title, artist, album, status)
+        }
+    }
+
+    function pushAudio(bands) {
+        if (root.kind === "web" && webLoader.item && webLoader.item.pushAudio) {
+            webLoader.item.pushAudio(bands)
+        }
+    }
+
     onPausedChanged: {
         if (root.kind === "video") {
             if (root.paused) player.pause(); else player.play();
+        }
+        if (root.kind === "web" && webLoader.item) {
+            webLoader.item.setPaused(root.paused);
         }
     }
 
     Component.onCompleted: {
         if (root.kind === "video") player.play();
+        if (typeof engineInitialPropertiesJson !== "undefined" && engineInitialPropertiesJson && engineInitialPropertiesJson !== "{}") {
+            applyProperties(engineInitialPropertiesJson)
+        }
+        if (typeof engineEffectsJson !== "undefined" && engineEffectsJson && engineEffectsJson !== "") {
+            applyEffects(engineEffectsJson)
+        }
     }
 }

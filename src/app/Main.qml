@@ -151,9 +151,9 @@ ApplicationWindow {
                         Item { Layout.fillWidth: true }
                         Label { text: "Ordenar"; color: "#9aa4b2"; font.pixelSize: 11 }
                         ComboBox {
-                            model: ["title", "type", "path"]
-                            currentIndex: Math.max(0, model.indexOf(wallpaperModel.sortMode))
-                            onActivated: wallpaperModel.sortMode = currentText
+                            model: ["title", "type", "author", "id"]
+                            currentIndex: Math.max(0, model.indexOf(wallpaperModel.sortBy))
+                            onActivated: wallpaperModel.sortBy = currentText
                         }
                         Label { text: "Por página"; color: "#9aa4b2"; font.pixelSize: 11 }
                         ComboBox {
@@ -207,7 +207,15 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     spacing: 2
                                     Label { text: title; color: "#eef2f7"; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 13 }
-                                    Label { text: (typeName || "unknown") + "  •  " + path; color: "#8b95a5"; elide: Text.ElideMiddle; Layout.fillWidth: true; font.pixelSize: 11 }
+                                    Label {
+                                        text: (typeName || "unknown")
+                                              + (activeOutputs ? "  •  ativo em: " + activeOutputs : "")
+                                              + "  •  " + path
+                                        color: activeOutputs ? "#8fb3ff" : "#8b95a5"
+                                        elide: Text.ElideMiddle
+                                        Layout.fillWidth: true
+                                        font.pixelSize: 11
+                                    }
                                 }
                             }
                             MouseArea {
@@ -250,13 +258,21 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
-                        Button { text: "◀"; enabled: wallpaperModel.page > 0; onClicked: wallpaperModel.previousPage() }
+                        Button {
+                            text: "◀"
+                            enabled: wallpaperModel.page > 1
+                            onClicked: wallpaperModel.previousPage()
+                        }
                         Label {
-                            text: "Página " + (wallpaperModel.page + 1) + " / " + wallpaperModel.totalPages
-                                  + "  (" + wallpaperModel.resultCount + " resultados)"
+                            text: "Página " + wallpaperModel.page + " / " + wallpaperModel.pageCount
+                                  + "  (" + wallpaperModel.totalFiltered + " resultados)"
                             color: "#9aa4b2"
                         }
-                        Button { text: "▶"; enabled: wallpaperModel.page < (wallpaperModel.totalPages - 1); onClicked: wallpaperModel.nextPage() }
+                        Button {
+                            text: "▶"
+                            enabled: wallpaperModel.page < wallpaperModel.pageCount
+                            onClicked: wallpaperModel.nextPage()
+                        }
                         Item { Layout.fillWidth: true }
                         Label { text: "Status: " + daemon.status; color: "#8b95a5"; elide: Text.ElideRight; Layout.fillWidth: true }
                     }

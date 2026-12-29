@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and versions follow Semantic Versioning
 
 ## [Unreleased]
 
+### Added (in progress, feat/native-engine)
+- Native `lwe-engine` runtime scaffold (window/layer-shell args, control socket, image/video/web/scene-static rendering).
+- Pkg/Tex decoders and cache-only `.pkg` materialization.
+- Scene loader/script runtime helpers and sandboxed local web server.
+- Precompiled shader resources (`.qsb`), audio/MPRIS helpers, engine control server, isolated render smoke script.
+- Tray/single-instance/autostart wiring, pagination UI, expanded settings.
+
 ### Added
 - `AUDITORIA_TECNICA.md`: real-environment audit (CachyOS/Hyprland/Wayland, Steam Wallpaper Engine install, 250-workshop sample, AzPepoze base motor, current repo state) and hybrid architecture recommendation.
 - `COMPATIBILITY.md`: factual compatibility matrix for runtime, formats, scene features, UX, and packaging.

@@ -14,10 +14,12 @@ struct SceneLayer {
     double width = 0;
     double height = 0;
     double opacity = 1.0;
+    double rotation = 0.0;
+    double scale = 1.0;
     bool visible = true;
 };
 
-class SceneDocument {
+class SceneFileLoader {
 public:
     bool load(const QString& sceneJsonPath, QString* error = nullptr);
     QVector<SceneLayer> layers() const { return m_layers; }

@@ -70,13 +70,111 @@ add_executable(lwe_tests tests/CoreTests.cpp)
 target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
 add_test(NAME core COMMAND lwe_tests)
 
+# --- Engine core (plan Task 14+) ---
+set(LWE_QSB_DIR "${CMAKE_BINARY_DIR}/.qsb/shaders")
+file(MAKE_DIRECTORY "${LWE_QSB_DIR}")
+set(_lwe_qsb_outputs)
+foreach(_shader transitions.frag effects.frag)
+    set(_in "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/${_shader}")
+    set(_out "${LWE_QSB_DIR}/${_shader}.qsb")
+    add_custom_command(
+        OUTPUT "${_out}"
+        COMMAND /usr/lib/qt6/bin/qsb --glsl "100es,120,150" --hlsl 50 --msl 12 -o "${_out}" "${_in}"
+        DEPENDS "${_in}"
+        COMMENT "Compiling shader ${_shader}"
+        VERBATIM
+    )
+    list(APPEND _lwe_qsb_outputs "${_out}")
+endforeach()
+set(LWE_SHADERS_QRC "${CMAKE_BINARY_DIR}/lwe_engine_shaders.qrc")
+file(WRITE "${LWE_SHADERS_QRC}" "<RCC>\n  <qresource prefix=\"/shaders\">\n")
+foreach(_shader transitions.frag effects.frag)
+    file(APPEND "${LWE_SHADERS_QRC}" "    <file alias=\"${_shader}.qsb\">${LWE_QSB_DIR}/${_shader}.qsb</file>\n")
+endforeach()
+file(APPEND "${LWE_SHADERS_QRC}" "  </qresource>\n</RCC>\n")
+
+add_library(lwe_engine_core STATIC
+    src/engine/pkg/PkgArchive.cpp
+    src/engine/tex/TexDecoder.cpp
+    src/engine/SceneDocument.cpp
+    src/engine/scene/SceneLoader.cpp
+    src/engine/scene/SceneScript.cpp
+    src/engine/web/WebLocalServer.cpp
+    src/engine/audio/AudioSpectrum.cpp
+    src/engine/audio/MprisMonitor.cpp
+    src/engine/EngineControlServer.cpp
+    src/engine/EngineRenderLogic.cpp
+    ${LWE_SHADERS_QRC}
+)
+target_sources(lwe_engine_core PRIVATE ${_lwe_qsb_outputs})
+target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+find_package(PkgConfig QUIET)
+pkg_check_modules(PULSESIMPLE QUIET libpulse-simple)
+if(PULSESIMPLE_FOUND)
+    target_include_directories(lwe_engine_core PUBLIC ${PULSESIMPLE_INCLUDE_DIRS})
+    target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::DBus ${PULSESIMPLE_LIBRARIES})
+    target_compile_definitions(lwe_engine_core PUBLIC LWE_HAVE_PULSE=1)
+else()
+    target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::DBus)
+endif()
+
+add_executable(lwe_pkg_tests tests/engine/PkgArchiveTests.cpp)
+target_include_directories(lwe_pkg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_pkg_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME pkg_archive COMMAND lwe_pkg_tests)
+
+add_executable(lwe_tex_tests tests/engine/TexDecoderTests.cpp)
+target_include_directories(lwe_tex_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_tex_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME tex_decoder COMMAND lwe_tex_tests)
+
+add_executable(lwe_scene_loader_tests tests/engine/SceneLoaderTests.cpp)
+target_include_directories(lwe_scene_loader_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_scene_loader_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
+add_test(NAME scene_loader COMMAND lwe_scene_loader_tests)
+
+add_executable(lwe_scene_script_tests tests/engine/SceneScriptTests.cpp)
+target_include_directories(lwe_scene_script_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_scene_script_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
+add_test(NAME scene_script COMMAND lwe_scene_script_tests)
+
+add_executable(lwe_web_server_tests tests/engine/WebLocalServerTests.cpp)
+target_include_directories(lwe_web_server_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_web_server_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Network)
+add_test(NAME web_server COMMAND lwe_web_server_tests)
+
+add_executable(lwe_shader_tests tests/engine/ShaderResourceTests.cpp ${LWE_SHADERS_QRC})
+target_include_directories(lwe_shader_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_shader_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+target_sources(lwe_shader_tests PRIVATE ${_lwe_qsb_outputs})
+add_test(NAME shader_resources COMMAND lwe_shader_tests)
+
+add_executable(lwe_audio_mpris_tests tests/engine/AudioMprisTests.cpp)
+target_include_directories(lwe_audio_mpris_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_audio_mpris_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml Qt6::DBus)
+add_test(NAME audio_mpris COMMAND lwe_audio_mpris_tests)
+
+add_executable(lwe_control_server_tests tests/engine/EngineControlServerTests.cpp)
+target_include_directories(lwe_control_server_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_control_server_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Network)
+add_test(NAME engine_control_server COMMAND lwe_control_server_tests)
+
+add_executable(lwe_render_logic_tests tests/engine/EngineRenderLogicTests.cpp)
+target_include_directories(lwe_render_logic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_render_logic_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME engine_render_logic COMMAND lwe_render_logic_tests)
+
+# --- Shaders (Task 18) ---
+find_package(Qt6 COMPONENTS ShaderTools QUIET)
+find_package(Qt6 COMPONENTS ShaderToolsTools QUIET)
+include("/usr/lib/cmake/Qt6ShaderToolsTools/Qt6ShaderToolsMacros.cmake" OPTIONAL)
+
 # --- Native engine (lwe-engine) ---
 find_package(Qt6 COMPONENTS Multimedia QUIET)
 find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
 if(TARGET Qt6::Multimedia)
     qt_add_executable(lwe-engine
         src/engine/main.cpp
-        src/engine/SceneDocument.cpp
     )
     qt_add_qml_module(lwe-engine
         URI LweEngine
@@ -89,6 +187,7 @@ if(TARGET Qt6::Multimedia)
     target_include_directories(lwe-engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(lwe-engine PRIVATE
         lwe_core
+        lwe_engine_core
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Multimedia
     )
     if(TARGET Qt6::WebEngineQuick)
