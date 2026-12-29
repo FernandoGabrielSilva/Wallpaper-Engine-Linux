@@ -3,6 +3,7 @@
 #include "core/Paths.h"
 #include "EngineControlServer.h"
 #include "audio/MprisMonitor.h"
+#include "web/WebLocalServer.h"
 #include "core/PkgMaterializer.h"
 #include "core/TexReader.h"
 #include "core/WallpaperResolver.h"
@@ -226,6 +227,20 @@ int main(int argc, char* argv[]) {
         lwe::Logger::info("lwe-engine", "scene layers loaded: " + QString::number(sceneLayers.size()));
     }
 
+    lwe::WebLocalServer webServer;
+    QUrl webUrl = QUrl::fromLocalFile(state.source);
+    if (state.type == "web") {
+        QFileInfo srcInfo(state.source);
+        const QString root = srcInfo.isDir() ? srcInfo.absoluteFilePath() : srcInfo.absolutePath();
+        if (webServer.start(root)) {
+            const QString rel = srcInfo.isDir() ? QStringLiteral("index.html") : srcInfo.fileName();
+            webUrl = webServer.baseUrl().resolved(QUrl(rel));
+            lwe::Logger::info("lwe-engine", "web server: " + webServer.baseUrl().toString());
+        } else {
+            lwe::Logger::warn("lwe-engine", "failed to start web server for " + root);
+        }
+    }
+
     QQmlApplicationEngine engine;
     lwe::MprisMonitor mpris;
     QObject::connect(&mpris, &lwe::MprisMonitor::changed, &engine, [&](const lwe::MprisMetadata& meta) {
@@ -240,7 +255,7 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("mprisArtist", QString());
     engine.rootContext()->setContextProperty("mprisAlbum", QString());
     engine.rootContext()->setContextProperty("mprisStatus", QString());
-    engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
+    engine.rootContext()->setContextProperty("engineSource", (state.type == "web") ? webUrl : QUrl::fromLocalFile(state.source));
     engine.rootContext()->setContextProperty("engineType", state.type);
     engine.rootContext()->setContextProperty("enginePaused", state.paused);
     engine.rootContext()->setContextProperty("engineVolume", state.volume);
@@ -319,7 +334,19 @@ int main(int argc, char* argv[]) {
                 if (!newPath.isEmpty()) {
                     state.source = newPath;
                     state.type = detectType(newPath);
-                    engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
+                    if (state.type == "web") {
+                        QFileInfo srcInfo(state.source);
+                        const QString root = srcInfo.isDir() ? srcInfo.absoluteFilePath() : srcInfo.absolutePath();
+                        webServer.stop();
+                        if (webServer.start(root)) {
+                            const QString rel = srcInfo.isDir() ? QStringLiteral("index.html") : srcInfo.fileName();
+                            engine.rootContext()->setContextProperty("engineSource", webServer.baseUrl().resolved(QUrl(rel)));
+                        } else {
+                            engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
+                        }
+                    } else {
+                        engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
+                    }
                     engine.rootContext()->setContextProperty("engineType", state.type);
                     if (state.type == "scene") {
                         double sw = 1920.0, sh = 1080.0;

@@ -46,8 +46,10 @@ Window {
             source: root.kind === "video" ? root.sourceUrl : ""
             videoOutput: videoOut
             audioOutput: AudioOutput {
+                id: audioOut
                 volume: root.muted ? 0 : root.volume
                 muted: root.muted
+                Behavior on volume { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
             }
             loops: MediaPlayer.Infinite
             playbackRate: 1.0
@@ -103,6 +105,9 @@ Window {
     onPausedChanged: {
         if (root.kind === "video") {
             if (root.paused) player.pause(); else player.play();
+        }
+        if (root.kind === "web" && webLoader.item) {
+            webLoader.item.setPaused(root.paused);
         }
     }
 
