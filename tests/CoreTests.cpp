@@ -1,5 +1,6 @@
 #include "app/WallpaperModel.h"
 #include "app/SingleInstance.h"
+#include "app/WindowLifecycle.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -1301,6 +1302,15 @@ private slots:
         QVERIFY(!lwe::ControlClient::sendCommand("window2", QJsonObject{{"cmd","pause"}}, nullptr, 100));
 
         if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+    }
+
+    void windowLifecycleTrayRules() {
+        QVERIFY(lwe::WindowLifecycle::shouldHideOnClose(true, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnClose(true, false));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnClose(false, true));
+        QVERIFY(lwe::WindowLifecycle::shouldHideOnMinimize(true, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(false, true));
+        QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(true, false));
     }
 };
 

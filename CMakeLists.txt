@@ -32,9 +32,11 @@ add_library(lwe_core STATIC
     src/app/WallpaperModel.cpp
     src/app/PropertyModel.cpp
     src/app/SingleInstance.cpp
+    src/app/WindowLifecycle.cpp
+    src/app/TrayController.cpp
 )
 target_include_directories(lwe_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
+target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Widgets)
 
 qt_add_executable(linux-wallpaper-engine
     src/app/main.cpp
@@ -49,7 +51,7 @@ qt_add_qml_module(linux-wallpaper-engine
     RESOURCES
         src/app/star.png
 )
-target_link_libraries(linux-wallpaper-engine PRIVATE lwe_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(linux-wallpaper-engine PRIVATE lwe_core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets)
 
 enable_testing()
 find_package(Qt6 REQUIRED COMPONENTS Test)
