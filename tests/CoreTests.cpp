@@ -1,10 +1,15 @@
 #include "app/WallpaperModel.h"
+#include "app/SingleInstance.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
 #include "core/Paths.h"
 #include "core/PowerSupply.h"
 #include "core/WallpaperProperties.h"
+#include "core/WallpaperResolver.h"
+#include "core/PlaylistScheduler.h"
+#include "core/AutostartManager.h"
+#include "daemon/PauseRules.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QJsonDocument>
@@ -695,6 +700,176 @@ private slots:
         lwe::SteamLibraryScanner scanner({root.path()});
         const auto projects = scanner.scan();
         QCOMPARE(projects.size(), 0);
+    }
+
+    void wallpaperResolverResolvesProjectDirFileAndPkg() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString proj = dir.filePath("sceneproj");
+        QVERIFY(QDir().mkpath(proj));
+        QFile pj(proj + "/project.json");
+        QVERIFY(pj.open(QIODevice::WriteOnly));
+        pj.write(R"({"title":"S","type":"scene","file":"scene.json","general":{"properties":{"speed":{"type":"slider","value":2,"min":0,"max":10}}}})");
+        pj.close();
+        QFile scene(proj + "/scene.json");
+        QVERIFY(scene.open(QIODevice::WriteOnly));
+        scene.write("{}");
+        scene.close();
+
+        const lwe::ResolvedWallpaper dirRes = lwe::WallpaperResolver::resolve(proj);
+        QVERIFY(dirRes.valid);
+        QCOMPARE(dirRes.type, lwe::WallpaperType::Scene);
+        QCOMPARE(dirRes.absoluteMainFile, QFileInfo(proj + "/scene.json").absoluteFilePath());
+        QCOMPARE(dirRes.projectJson, QFileInfo(proj + "/project.json").absoluteFilePath());
+        const QMap<QString, QString> defs = lwe::WallpaperResolver::propertyDefaultsFor(proj);
+        QCOMPARE(defs.value("speed"), QString("2"));
+
+        const QString mp4 = dir.filePath("video.mp4");
+        QFile vf(mp4);
+        QVERIFY(vf.open(QIODevice::WriteOnly));
+        vf.write("mp4");
+        vf.close();
+        const lwe::ResolvedWallpaper vid = lwe::WallpaperResolver::resolve(mp4);
+        QVERIFY(vid.valid);
+        QCOMPARE(vid.type, lwe::WallpaperType::Video);
+        QCOMPARE(vid.absoluteMainFile, QFileInfo(mp4).absoluteFilePath());
+
+        const QString pkgDir = dir.filePath("pkgproj");
+        QVERIFY(QDir().mkpath(pkgDir));
+        QFile pj2(pkgDir + "/project.json");
+        QVERIFY(pj2.open(QIODevice::WriteOnly));
+        pj2.write(R"({"title":"Pkg","type":"scene","file":"scene.pkg","general":{"properties":{"enabled":{"type":"bool","value":true}}}})");
+        pj2.close();
+        QFile pkg(pkgDir + "/scene.pkg");
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write("PKGV");
+        pkg.close();
+        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkg.fileName().isEmpty() ? QString() : pkgDir + "/scene.pkg");
+        QVERIFY(pkgRes.valid);
+        QCOMPARE(pkgRes.type, lwe::WallpaperType::Scene);
+        QCOMPARE(pkgRes.projectJson, QFileInfo(pkgDir + "/project.json").absoluteFilePath());
+        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgDir + "/scene.pkg");
+        QCOMPARE(pkgDefs.value("enabled"), QString("true"));
+
+        const lwe::ResolvedWallpaper missing = lwe::WallpaperResolver::resolve(dir.filePath("nope"));
+        QVERIFY(!missing.valid);
+    }
+
+    void pauseRulesFullscreenModes() {
+        const QByteArray json = R"([
+            {"class":"firefox","initialClass":"firefox","mapped":true,"hidden":false,"monitor":0,"workspace":{"type":"0"},"fullscreen":2,"fullscreenClient":2},
+            {"class":"mpv","initialClass":"mpv","mapped":true,"hidden":false,"monitor":1,"workspace":{"type":"0"},"fullscreen":1,"fullscreenClient":1}
+        ])";
+        const auto clients = lwe::PauseRules::parseHyprClients(json);
+        QCOMPARE(clients.size(), 2);
+        QMap<int, QString> names; names.insert(0, "DP-1"); names.insert(1, "HDMI-A-1");
+
+        // fullscreenMode 2: only real fullscreen
+        auto paused2 = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 2, false, {});
+        QVERIFY(paused2.contains("DP-1"));
+        QVERIFY(!paused2.contains("HDMI-A-1"));
+
+        // fullscreenMode 1: maximized/fullscreen counts
+        auto paused1 = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 1, false, {});
+        QVERIFY(paused1.contains("DP-1"));
+        QVERIFY(paused1.contains("HDMI-A-1"));
+
+        // class filter
+        auto filtered = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 2, false, {"mpv"});
+        QVERIFY(!filtered.contains("DP-1"));
+        QVERIFY(!filtered.contains("HDMI-A-1")); // mpv is not real fullscreen
+
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, false, 15), 60);
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, true, 15), 15);
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, true, 0), 60);
+    }
+
+    void pauseRulesAutomute() {
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers({}, 1234, true));
+        QVector<QVariantMap> inputs;
+        inputs.push_back(QVariantMap{{"properties", QVariantMap{{"application.process.id", "1234"}}}, {"corked", false}});
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true)); // only own
+        inputs.push_back(QVariantMap{{"properties", QVariantMap{{"application.process.id", "9999"}}}, {"corked", false}});
+        QVERIFY(lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true));
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, false));
+        inputs.last().insert("corked", true);
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true));
+    }
+
+    void playlistSchedulerIntervalAndSchedule() {
+        lwe::PlaylistEntry p;
+        p.name = "Mix";
+        p.items = {"/a", "/b", "/c"};
+        p.intervalMinutes = 10;
+        p.mode = "interval";
+        QCOMPARE(lwe::PlaylistScheduler::nextInInterval(p, "/a"), QString("/b"));
+        QCOMPARE(lwe::PlaylistScheduler::nextInInterval(p, "/c"), QString("/a"));
+        p.shuffle = true;
+        const QString next = lwe::PlaylistScheduler::nextInInterval(p, "/b", 1);
+        QVERIFY(next == "/a" || next == "/c");
+
+        lwe::PlaylistEntry day;
+        day.mode = "schedule";
+        day.schedule = {{QTime(8,0), "/morning"}, {QTime(20,0), "/night"}};
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(7,59)), QString("/night"));
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(8,0)), QString("/morning"));
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(21,0)), QString("/night"));
+        auto nextAfter = lwe::PlaylistScheduler::nextAfter(day, QTime(21,0));
+        QCOMPARE(nextAfter.first, QTime(8,0));
+        QCOMPARE(nextAfter.second, QString("/morning"));
+    }
+
+    void autostartManagerWritesDesktopFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qputenv("LWE_AUTOSTART_DIR", dir.path().toUtf8());
+        const QString exe = dir.filePath("Linux Wallpaper Engine/bin/linux-wallpaper-engine");
+        QVERIFY(lwe::AutostartManager::setEnabled(true, true, exe));
+        const QString desktop = lwe::AutostartManager::desktopFilePath();
+        QVERIFY(QFile::exists(desktop));
+        QFile f(desktop);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString content = QString::fromUtf8(f.readAll());
+        QVERIFY(content.contains("Type=Application"));
+        QVERIFY(content.contains("Exec=\"" + exe + "\" --autostart --hidden"));
+        QVERIFY(lwe::AutostartManager::isEnabled());
+
+        QVERIFY(lwe::AutostartManager::setEnabled(true, false, exe));
+        QFile f2(desktop);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        const QString content2 = QString::fromUtf8(f2.readAll());
+        QVERIFY(content2.contains("--autostart"));
+        QVERIFY(!content2.contains("--hidden"));
+
+        QVERIFY(lwe::AutostartManager::setEnabled(false, false, exe));
+        QVERIFY(!QFile::exists(desktop));
+        qunsetenv("LWE_AUTOSTART_DIR");
+    }
+
+    void singleInstanceHandsOffMessage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+
+        lwe::SingleInstance primary;
+        QVERIFY(primary.tryAcquire());
+        QVERIFY(primary.isPrimary());
+
+        QJsonObject received;
+        primary.setMessageHandler([&](const QJsonObject& msg) {
+            received = msg;
+            return QJsonObject{{"ok", true}};
+        });
+
+        const bool sent = lwe::SingleInstance::sendToPrimary(QJsonObject{{"cmd", "show"}}, 1000);
+        QVERIFY(sent);
+        QTRY_VERIFY(received.value("cmd").toString() == "show");
+
+        // stale socket cleanup: release and leave a fake socket file, then reacquire
+        // (simulate by creating a new instance after primary is gone)
+        if (!oldRuntime.isEmpty()) qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        else qunsetenv("XDG_RUNTIME_DIR");
     }
 };
 
