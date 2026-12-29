@@ -12,6 +12,22 @@ ApplicationWindow {
     title: "Linux Wallpaper Engine"
     color: "#14161a"
 
+    onClosing: function(close) {
+        if (daemon.settings.closeToTray && daemon.settings.showTrayIcon) {
+            close.accepted = false
+            root.hide()
+        } else {
+            close.accepted = true
+            Qt.quit()
+        }
+    }
+
+    onVisibilityChanged: function() {
+        if (root.visibility === ApplicationWindow.Minimized && daemon.settings.minimizeToTray && daemon.settings.showTrayIcon) {
+            root.hide()
+        }
+    }
+
     property string selectedPath: ""
     property string selectedTitle: ""
     property string selectedPreview: ""

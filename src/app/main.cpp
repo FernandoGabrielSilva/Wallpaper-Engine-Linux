@@ -219,7 +219,12 @@ int main(int argc, char* argv[]) {
         window->requestActivate();
     };
     auto hideWindow = [window]() { if (window) window->hide(); };
-    tray.setShowWindowCallback(showWindow);
+    auto toggleWindow = [window, showWindow, hideWindow]() {
+        if (!window) return;
+        if (window->isVisible()) hideWindow();
+        else showWindow();
+    };
+    tray.setShowWindowCallback(toggleWindow);
     tray.setHideWindowCallback(hideWindow);
     tray.setOpenSettingsCallback(showWindow);
     if (cfg.showTrayIcon) tray.show();

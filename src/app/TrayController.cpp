@@ -85,7 +85,9 @@ void TrayController::rebuildMenu() {
     m_menu->clear();
 
     QAction* showAction = m_menu->addAction(QStringLiteral("Mostrar/Ocultar"));
-    connect(showAction, &QAction::triggered, this, [this]() { if (m_showWindow) m_showWindow(); });
+    connect(showAction, &QAction::triggered, this, [this]() {
+        if (m_showWindow) m_showWindow();
+    });
 
     m_menu->addSeparator();
     const bool paused = m_daemon && m_daemon->paused();
@@ -100,14 +102,28 @@ void TrayController::rebuildMenu() {
 
     m_menu->addSeparator();
     QAction* stopAction = m_menu->addAction(QStringLiteral("Parar wallpapers"));
-    connect(stopAction, &QAction::triggered, this, [this]() { if (m_daemon) m_daemon->stopWallpaper(QString()); });
+    connect(stopAction, &QAction::triggered, this, [this]() {
+        if (!m_daemon) return;
+        const QVariantMap active = m_daemon->activeWallpapers();
+        if (active.isEmpty()) {
+            m_daemon->stopWallpaper(QString());
+            return;
+        }
+        for (auto it = active.constBegin(); it != active.constEnd(); ++it) {
+            const QString out = it.key() == "window" ? QString() : it.key();
+            m_daemon->stopWallpaper(out);
+        }
+    });
 
     QAction* settingsAction = m_menu->addAction(QStringLiteral("Configurações"));
     connect(settingsAction, &QAction::triggered, this, [this]() { if (m_openSettings) m_openSettings(); });
 
     m_menu->addSeparator();
     QAction* quitAction = m_menu->addAction(QStringLiteral("Sair"));
-    connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+    connect(quitAction, &QAction::triggered, this, [this]() {
+        if (m_tray) m_tray->hide();
+        QCoreApplication::quit();
+    });
 }
 
 } // namespace lwe
