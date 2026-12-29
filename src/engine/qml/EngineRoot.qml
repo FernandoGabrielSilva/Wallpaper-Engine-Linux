@@ -15,6 +15,9 @@ Window {
     property real volume: Number(engineVolume)
     property bool muted: Boolean(engineMuted)
     property string scaling: String(engineScaling)
+    property real fxBrightness: 1.0
+    property real fxContrast: 1.0
+    property real fxSaturation: 1.0
 
     Rectangle {
         anchors.fill: parent
@@ -99,6 +102,25 @@ Window {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             width: parent.width * 0.8
+        }
+    }
+
+    function applyProperties(propsJson) {
+        if (root.kind === "web" && webLoader.item) webLoader.item.applyProperties(propsJson)
+    }
+
+    function applyEffects(fxJson) {
+        try {
+            const fx = JSON.parse(fxJson)
+            root.fxBrightness = fx.brightness !== undefined ? Number(fx.brightness) : 1.0
+            root.fxContrast = fx.contrast !== undefined ? Number(fx.contrast) : 1.0
+            root.fxSaturation = fx.saturation !== undefined ? Number(fx.saturation) : 1.0
+        } catch (e) { console.log("bad effects json", e) }
+    }
+
+    function pushMpris(title, artist, album, status) {
+        if (root.kind === "web" && webLoader.item && webLoader.item.pushMpris) {
+            webLoader.item.pushMpris(title, artist, album, status)
         }
     }
 

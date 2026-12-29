@@ -45,4 +45,17 @@ WebEngineView {
     function setPaused(paused) {
         runJavaScript("if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) { try { window.wallpaperPropertyListener.setPaused(" + (paused ? "true" : "false") + "); } catch(e) {} }");
     }
+
+    function pushMpris(title, artist, album, status) {
+        const t = JSON.stringify(String(title || ""));
+        const a = JSON.stringify(String(artist || ""));
+        const al = JSON.stringify(String(album || ""));
+        const st = JSON.stringify(String(status || ""));
+        runJavaScript("try {"
+            + "if (window.wallpaperRegisterMediaPropertiesListener && window.__lweMediaPropsCb) { window.__lweMediaPropsCb({title:" + t + ",artist:" + a + ",albumTitle:" + al + "}); }"
+            + "if (window.wallpaperRegisterMediaPlaybackListener && window.__lweMediaPlaybackCb) { window.__lweMediaPlaybackCb({state:" + st + "}); }"
+            + "if (window.wallpaperMediaPropertiesListener) { window.wallpaperMediaPropertiesListener({title:" + t + ",artist:" + a + ",albumTitle:" + al + "}); }"
+            + "if (window.wallpaperMediaPlaybackListener) { window.wallpaperMediaPlaybackListener({state:" + st + "}); }"
+            + "} catch(e) { console.log(e); }");
+    }
 }

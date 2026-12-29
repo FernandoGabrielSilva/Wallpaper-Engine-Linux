@@ -248,6 +248,15 @@ int main(int argc, char* argv[]) {
         engine.rootContext()->setContextProperty("mprisArtist", meta.artist);
         engine.rootContext()->setContextProperty("mprisAlbum", meta.album);
         engine.rootContext()->setContextProperty("mprisStatus", meta.playbackStatus);
+        // Push to web shim if loaded
+        const auto roots = engine.rootObjects();
+        if (!roots.isEmpty()) {
+            QMetaObject::invokeMethod(roots.first(), "pushMpris",
+                Q_ARG(QVariant, meta.title),
+                Q_ARG(QVariant, meta.artist),
+                Q_ARG(QVariant, meta.album),
+                Q_ARG(QVariant, meta.playbackStatus));
+        }
     });
     mpris.start();
 
@@ -328,6 +337,20 @@ int main(int argc, char* argv[]) {
                 if (cmd.contains("muted")) state.muted = cmd.value("muted").toBool();
                 engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume);
                 engine.rootContext()->setContextProperty("engineMuted", state.muted);
+                *reply = okReply();
+            } else if (name == "property") {
+                const QString props = QString::fromUtf8(QJsonDocument(cmd.value("properties").toObject()).toJson(QJsonDocument::Compact));
+                const auto roots = engine.rootObjects();
+                if (!roots.isEmpty()) {
+                    QMetaObject::invokeMethod(roots.first(), "applyProperties", Q_ARG(QVariant, props));
+                }
+                *reply = okReply();
+            } else if (name == "effects") {
+                const QString fx = QString::fromUtf8(QJsonDocument(cmd.value("effects").toObject()).toJson(QJsonDocument::Compact));
+                const auto roots = engine.rootObjects();
+                if (!roots.isEmpty()) {
+                    QMetaObject::invokeMethod(roots.first(), "applyEffects", Q_ARG(QVariant, fx));
+                }
                 *reply = okReply();
             } else if (cmd.contains("path") || name == "switch") {
                 const QString newPath = cmd.value("path").toString();
