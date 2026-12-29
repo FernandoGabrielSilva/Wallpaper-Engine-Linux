@@ -73,17 +73,21 @@ add_test(NAME core COMMAND lwe_tests)
 # --- Engine core (plan Task 14+) ---
 add_library(lwe_engine_core STATIC
     src/engine/pkg/PkgArchive.cpp
+    src/engine/tex/TexDecoder.cpp
     src/engine/SceneDocument.cpp
 )
 target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui)
 
-add_executable(lwe_engine_tests
-    tests/engine/PkgArchiveTests.cpp
-)
-target_include_directories(lwe_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_engine_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
-add_test(NAME engine_core COMMAND lwe_engine_tests)
+add_executable(lwe_pkg_tests tests/engine/PkgArchiveTests.cpp)
+target_include_directories(lwe_pkg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_pkg_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME pkg_archive COMMAND lwe_pkg_tests)
+
+add_executable(lwe_tex_tests tests/engine/TexDecoderTests.cpp)
+target_include_directories(lwe_tex_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_tex_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui)
+add_test(NAME tex_decoder COMMAND lwe_tex_tests)
 
 # --- Native engine (lwe-engine) ---
 find_package(Qt6 COMPONENTS Multimedia QUIET)
