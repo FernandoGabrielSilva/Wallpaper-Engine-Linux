@@ -1,6 +1,7 @@
 #include "backend/ControlClient.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
+#include "EngineControlServer.h"
 #include "core/PkgMaterializer.h"
 #include "core/TexReader.h"
 #include "core/WallpaperResolver.h"
@@ -102,7 +103,7 @@ static QVariantList buildSceneLayers(const QString& source, double& sceneW, doub
         sceneJson = QDir(info.absolutePath()).filePath("scene.json");
     }
 
-    lwe::SceneDocument doc;
+    lwe::SceneFileLoader doc;
     QString err;
     if (!doc.load(sceneJson, &err)) {
         lwe::Logger::warn("lwe-engine", "scene load failed: " + err);
@@ -261,75 +262,61 @@ int main(int argc, char* argv[]) {
     }
 
     // Control socket
-    QLocalServer server;
     const QString screenRoot = parser.isSet(windowOpt) ? QString() : parser.value(screenOpt);
     const QString key = lwe::ControlClient::controlKey(screenRoot, screenRoot.isEmpty() ? QString() : parser.value(layerOpt));
     const QString socketPath = lwe::ControlClient::socketPath(key);
-    QDir().mkpath(QFileInfo(socketPath).absolutePath());
-    QFile::remove(socketPath);
-    if (server.listen(socketPath)) {
+    lwe::EngineControlServer controlServer;
+    if (controlServer.listen(socketPath)) {
         lwe::Logger::info("lwe-engine", "control socket: " + socketPath);
     } else {
-        lwe::Logger::warn("lwe-engine", "failed to listen control socket: " + server.errorString());
+        lwe::Logger::warn("lwe-engine", "failed to listen control socket: " + socketPath);
     }
 
-    QObject::connect(&server, &QLocalServer::newConnection, &server, [&]() {
-        while (QLocalSocket* client = server.nextPendingConnection()) {
-            QObject::connect(client, &QLocalSocket::readyRead, win, [client, &state, &engine, win]() {
-                while (client->canReadLine()) {
-                    const QByteArray line = client->readLine().trimmed();
-                    const QJsonObject cmd = QJsonDocument::fromJson(line).object();
-                    const QString name = cmd.value("cmd").toString(cmd.value("action").toString());
-                    if (name == "pause") {
-                        state.paused = true;
-                        engine.rootContext()->setContextProperty("enginePaused", true);
-                        client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
-                    } else if (name == "play" || name == "resume") {
-                        state.paused = false;
-                        engine.rootContext()->setContextProperty("enginePaused", false);
-                        client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
-                    } else if (name == "stop" || name == "quit") {
-                        client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
-                        client->flush();
-                        QTimer::singleShot(0, qApp, &QCoreApplication::quit);
-                    } else if (name == "fps") {
-                        state.fps = cmd.value("fps").toInt();
-                        client->write(QJsonDocument(okReply({{"fps", state.fps}})).toJson(QJsonDocument::Compact) + "\n");
-                    } else if (name == "volume") {
-                        if (cmd.contains("volume")) state.volume = cmd.value("volume").toDouble(100.0) / 100.0;
-                        if (cmd.contains("muted")) state.muted = cmd.value("muted").toBool();
-                        engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume);
-                        engine.rootContext()->setContextProperty("engineMuted", state.muted);
-                        client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
-                    } else if (cmd.contains("path") || name == "switch") {
-                        const QString newPath = cmd.value("path").toString();
-                        if (!newPath.isEmpty()) {
-                            state.source = newPath;
-                            state.type = detectType(newPath);
-                            engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
-                            engine.rootContext()->setContextProperty("engineType", state.type);
-                            if (state.type == "scene") {
-                                double sw = 1920.0, sh = 1080.0;
-                                const QVariantList layers = buildSceneLayers(state.source, sw, sh);
-                                engine.rootContext()->setContextProperty("sceneLayers", layers);
-                                engine.rootContext()->setContextProperty("sceneWidth", sw);
-                                engine.rootContext()->setContextProperty("sceneHeight", sh);
-                            } else {
-                                engine.rootContext()->setContextProperty("sceneLayers", QVariantList{});
-                            }
-                        }
-                        if (cmd.contains("muted")) { state.muted = cmd.value("muted").toBool(); engine.rootContext()->setContextProperty("engineMuted", state.muted); }
-                        if (cmd.contains("volume")) { state.volume = cmd.value("volume").toDouble(1.0); engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume); }
-                        client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
+    QObject::connect(&controlServer, &lwe::EngineControlServer::commandReceived, &app,
+        [&](const QJsonObject& cmd, QJsonObject* reply) {
+            const QString name = cmd.value("cmd").toString(cmd.value("action").toString());
+            if (name == "pause") {
+                state.paused = true;
+                engine.rootContext()->setContextProperty("enginePaused", true);
+                *reply = okReply();
+            } else if (name == "play" || name == "resume") {
+                state.paused = false;
+                engine.rootContext()->setContextProperty("enginePaused", false);
+                *reply = okReply();
+            } else if (name == "stop" || name == "quit") {
+                *reply = okReply();
+                QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+            } else if (name == "fps") {
+                state.fps = cmd.value("fps").toInt();
+                *reply = okReply({{"fps", state.fps}});
+            } else if (name == "volume") {
+                if (cmd.contains("volume")) state.volume = cmd.value("volume").toDouble(100.0) / 100.0;
+                if (cmd.contains("muted")) state.muted = cmd.value("muted").toBool();
+                engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume);
+                engine.rootContext()->setContextProperty("engineMuted", state.muted);
+                *reply = okReply();
+            } else if (cmd.contains("path") || name == "switch") {
+                const QString newPath = cmd.value("path").toString();
+                if (!newPath.isEmpty()) {
+                    state.source = newPath;
+                    state.type = detectType(newPath);
+                    engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
+                    engine.rootContext()->setContextProperty("engineType", state.type);
+                    if (state.type == "scene") {
+                        double sw = 1920.0, sh = 1080.0;
+                        const QVariantList layers = buildSceneLayers(state.source, sw, sh);
+                        engine.rootContext()->setContextProperty("sceneLayers", layers);
+                        engine.rootContext()->setContextProperty("sceneWidth", sw);
+                        engine.rootContext()->setContextProperty("sceneHeight", sh);
                     } else {
-                        client->write(QJsonDocument(errReply("unknown command")).toJson(QJsonDocument::Compact) + "\n");
+                        engine.rootContext()->setContextProperty("sceneLayers", QVariantList{});
                     }
-                    client->flush();
                 }
-            });
-            QObject::connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
-        }
-    });
+                if (cmd.contains("muted")) { state.muted = cmd.value("muted").toBool(); engine.rootContext()->setContextProperty("engineMuted", state.muted); }
+                if (cmd.contains("volume")) { state.volume = cmd.value("volume").toDouble(1.0); engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume); }
+                *reply = okReply();
+            }
+        });
 
     std::signal(SIGTERM, onSignal);
     std::signal(SIGINT, onSignal);
@@ -338,7 +325,6 @@ int main(int argc, char* argv[]) {
     quitPoll.start(200);
 
     const int rc = app.exec();
-    server.close();
-    QFile::remove(socketPath);
+    controlServer.close();
     return rc;
 }
