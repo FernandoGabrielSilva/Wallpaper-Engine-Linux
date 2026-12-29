@@ -23,6 +23,7 @@ add_library(lwe_core STATIC
     src/core/WallpaperResolver.cpp
     src/core/PkgReader.cpp
     src/core/PkgMaterializer.cpp
+    src/core/TexReader.cpp
     src/core/PlaylistScheduler.cpp
     src/core/AutostartManager.cpp
     src/steam/SteamLibraryScanner.cpp
@@ -38,7 +39,15 @@ add_library(lwe_core STATIC
     src/app/TrayController.cpp
 )
 target_include_directories(lwe_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LZ4 IMPORTED_TARGET liblz4 QUIET)
+endif()
 target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Widgets)
+if(TARGET PkgConfig::LZ4)
+    target_link_libraries(lwe_core PUBLIC PkgConfig::LZ4)
+    target_compile_definitions(lwe_core PUBLIC LWE_HAVE_LZ4=1)
+endif()
 
 qt_add_executable(linux-wallpaper-engine
     src/app/main.cpp

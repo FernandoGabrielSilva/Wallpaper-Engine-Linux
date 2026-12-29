@@ -2,6 +2,7 @@
 #include "app/SingleInstance.h"
 #include "app/WindowLifecycle.h"
 #include "core/PkgReader.h"
+#include "core/TexReader.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -1388,6 +1389,45 @@ private slots:
         lwe::PkgReader reader;
         QString err;
         QVERIFY(!reader.load(pkgPath, &err));
+    }
+
+    void texReaderParsesUncompressedRgba8() {
+        auto u32 = [](quint32 v){ QByteArray b(4,'\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        QByteArray tex;
+        tex += QByteArray("TEXV0005"); tex += char(0);
+        tex += QByteArray("TEXI0001"); tex += char(0);
+        tex += u32(0); // unk
+        tex += u32(0); // flags
+        tex += u32(2); // tex width
+        tex += u32(2); // tex height
+        tex += u32(2); // img width
+        tex += u32(2); // img height
+        tex += u32(0); // format
+        tex += QByteArray("TEXB0004"); tex += char(0);
+        tex += u32(1); // imageCount
+        tex += u32(0); // unk
+        tex += u32(0); // unk
+        tex += u32(1); // mipCount
+        tex += u32(2); // mip w
+        tex += u32(2); // mip h
+        tex += u32(0); // not compressed
+        QByteArray pixels;
+        // 2x2 RGBA: red, green, blue, white
+        pixels += QByteArray::fromHex("ff0000ff");
+        pixels += QByteArray::fromHex("00ff00ff");
+        pixels += QByteArray::fromHex("0000ffff");
+        pixels += QByteArray::fromHex("ffffffff");
+        tex += u32(pixels.size()); // decompressed
+        tex += u32(pixels.size()); // compressed/stored
+        tex += pixels;
+
+        lwe::TexReader reader;
+        QString err;
+        QVERIFY2(reader.loadFromData(tex, &err), qPrintable(err));
+        QCOMPARE(reader.image().width(), 2);
+        QCOMPARE(reader.image().height(), 2);
+        QCOMPARE(reader.image().pixelColor(0,0), QColor(255,0,0,255));
+        QCOMPARE(reader.image().pixelColor(1,0), QColor(0,255,0,255));
     }
 };
 
