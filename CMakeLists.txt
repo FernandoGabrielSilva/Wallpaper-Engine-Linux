@@ -20,6 +20,7 @@ add_library(lwe_core STATIC
     src/core/HyprlandIpc.cpp
     src/core/WallpaperProject.cpp
     src/core/WallpaperProperties.cpp
+    src/core/WallpaperResolver.cpp
     src/steam/SteamLibraryScanner.cpp
     src/backend/ControlClient.cpp
     src/backend/EngineBackend.cpp

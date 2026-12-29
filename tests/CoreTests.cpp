@@ -5,6 +5,7 @@
 #include "core/Paths.h"
 #include "core/PowerSupply.h"
 #include "core/WallpaperProperties.h"
+#include "core/WallpaperResolver.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QJsonDocument>
@@ -695,6 +696,59 @@ private slots:
         lwe::SteamLibraryScanner scanner({root.path()});
         const auto projects = scanner.scan();
         QCOMPARE(projects.size(), 0);
+    }
+
+    void wallpaperResolverResolvesProjectDirFileAndPkg() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString proj = dir.filePath("sceneproj");
+        QVERIFY(QDir().mkpath(proj));
+        QFile pj(proj + "/project.json");
+        QVERIFY(pj.open(QIODevice::WriteOnly));
+        pj.write(R"({"title":"S","type":"scene","file":"scene.json","general":{"properties":{"speed":{"type":"slider","value":2,"min":0,"max":10}}}})");
+        pj.close();
+        QFile scene(proj + "/scene.json");
+        QVERIFY(scene.open(QIODevice::WriteOnly));
+        scene.write("{}");
+        scene.close();
+
+        const lwe::ResolvedWallpaper dirRes = lwe::WallpaperResolver::resolve(proj);
+        QVERIFY(dirRes.valid);
+        QCOMPARE(dirRes.type, lwe::WallpaperType::Scene);
+        QCOMPARE(dirRes.absoluteMainFile, QFileInfo(proj + "/scene.json").absoluteFilePath());
+        QCOMPARE(dirRes.projectJson, QFileInfo(proj + "/project.json").absoluteFilePath());
+        const QMap<QString, QString> defs = lwe::WallpaperResolver::propertyDefaultsFor(proj);
+        QCOMPARE(defs.value("speed"), QString("2"));
+
+        const QString mp4 = dir.filePath("video.mp4");
+        QFile vf(mp4);
+        QVERIFY(vf.open(QIODevice::WriteOnly));
+        vf.write("mp4");
+        vf.close();
+        const lwe::ResolvedWallpaper vid = lwe::WallpaperResolver::resolve(mp4);
+        QVERIFY(vid.valid);
+        QCOMPARE(vid.type, lwe::WallpaperType::Video);
+        QCOMPARE(vid.absoluteMainFile, QFileInfo(mp4).absoluteFilePath());
+
+        const QString pkgDir = dir.filePath("pkgproj");
+        QVERIFY(QDir().mkpath(pkgDir));
+        QFile pj2(pkgDir + "/project.json");
+        QVERIFY(pj2.open(QIODevice::WriteOnly));
+        pj2.write(R"({"title":"Pkg","type":"scene","file":"scene.pkg","general":{"properties":{"enabled":{"type":"bool","value":true}}}})");
+        pj2.close();
+        QFile pkg(pkgDir + "/scene.pkg");
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write("PKGV");
+        pkg.close();
+        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkg.fileName().isEmpty() ? QString() : pkgDir + "/scene.pkg");
+        QVERIFY(pkgRes.valid);
+        QCOMPARE(pkgRes.type, lwe::WallpaperType::Scene);
+        QCOMPARE(pkgRes.projectJson, QFileInfo(pkgDir + "/project.json").absoluteFilePath());
+        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgDir + "/scene.pkg");
+        QCOMPARE(pkgDefs.value("enabled"), QString("true"));
+
+        const lwe::ResolvedWallpaper missing = lwe::WallpaperResolver::resolve(dir.filePath("nope"));
+        QVERIFY(!missing.valid);
     }
 };
 
