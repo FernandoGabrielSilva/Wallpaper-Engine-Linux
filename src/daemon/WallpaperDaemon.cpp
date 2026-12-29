@@ -1,9 +1,11 @@
 #include "daemon/WallpaperDaemon.h"
+#include "backend/ControlClient.h"
 #include "core/AutostartManager.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
 #include "core/PlaylistScheduler.h"
 #include "core/WallpaperResolver.h"
+#include "daemon/PauseRules.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -359,11 +361,20 @@ void WallpaperDaemon::setFullscreenForOutput(const QString& output, bool fullscr
 }
 
 bool WallpaperDaemon::refreshPowerState() {
-    const bool now = m_config.pauseOnBattery && PowerSupply::isOnBattery();
-    if (now == m_batteryPaused) return m_batteryPaused;
-    m_batteryPaused = now;
-    refreshAllSlotPauses();
-    setStatus(now ? "paused (battery)" : "resumed");
+    const bool onBattery = PowerSupply::isOnBattery();
+    const bool nowPaused = m_config.pauseOnBattery && onBattery;
+    if (nowPaused != m_batteryPaused) {
+        m_batteryPaused = nowPaused;
+        refreshAllSlotPauses();
+        setStatus(nowPaused ? "paused (battery)" : "resumed");
+    }
+
+    const int targetFps = PauseRules::effectiveFps(m_config.fpsLimit, onBattery, m_config.fpsOnBattery);
+    for (auto& [output, slot] : m_slots) {
+        if (!slot->process || !slot->process->isActive()) continue;
+        const QString key = EngineBackend(m_config).controlKeyFor(makeLaunchOptions(slot->currentWallpaper, output));
+        ControlClient::sendCommand(key, QJsonObject{{"cmd", "fps"}, {"fps", targetFps}});
+    }
     return m_batteryPaused;
 }
 

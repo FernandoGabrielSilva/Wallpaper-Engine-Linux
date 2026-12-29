@@ -1039,6 +1039,76 @@ private slots:
         else qputenv("XDG_RUNTIME_DIR", oldRuntime);
         qunsetenv("LWE_CONFIG_FILE");
     }
+
+    void daemonBatteryFpsUpdatesWithoutRestart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QString psRoot = dir.filePath("power");
+        QDir().mkpath(QDir(psRoot).filePath("BAT0"));
+        auto writePs = [&](const QString& file, const QString& value) {
+            QFile f(QDir(psRoot).filePath("BAT0/" + file));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(value.toUtf8());
+        };
+        writePs("type", "Battery\n");
+        writePs("status", "Discharging\n");
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        const QByteArray oldPsRoot = qgetenv("LWE_POWER_SUPPLY_ROOT");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_POWER_SUPPLY_ROOT", psRoot.toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString pidFile = dir.filePath("pid.txt");
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write(QString("#!/bin/sh\necho $$ > %1\nsleep 30\n").arg(pidFile).toUtf8());
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.fpsLimit = 60;
+        cfg.fpsOnBattery = 15;
+        cfg.pauseOnBattery = false;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_VERIFY(QFile::exists(pidFile));
+        QFile pf(pidFile); QVERIFY(pf.open(QIODevice::ReadOnly));
+        const qint64 pidBefore = pf.readAll().trimmed().toLongLong();
+        QVERIFY(pidBefore > 0);
+
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("runtime/linux-wallpaperengine/window.sock")));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client, &received]() {
+                received += client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        daemon.refreshPowerState();
+        QTRY_VERIFY(received.contains("\"cmd\":\"fps\""));
+        const QJsonObject o = QJsonDocument::fromJson(received.trimmed().split('\n').last()).object();
+        QCOMPARE(o.value("cmd").toString(), QString("fps"));
+        QCOMPARE(o.value("fps").toInt(), 15);
+
+        QFile pf2(pidFile); QVERIFY(pf2.open(QIODevice::ReadOnly));
+        const qint64 pidAfter = pf2.readAll().trimmed().toLongLong();
+        QCOMPARE(pidAfter, pidBefore);
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        if (oldPsRoot.isEmpty()) qunsetenv("LWE_POWER_SUPPLY_ROOT"); else qputenv("LWE_POWER_SUPPLY_ROOT", oldPsRoot);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
 };
 
 QTEST_MAIN(CoreTests)
