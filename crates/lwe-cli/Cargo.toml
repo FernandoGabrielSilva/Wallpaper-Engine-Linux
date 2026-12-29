@@ -1,0 +1,9 @@
+[package]
+name = "lwe-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lwe-core = { path = "../lwe-core" }
+serde_json = "1"

@@ -233,9 +233,15 @@ int main(int argc, char* argv[]) {
     double sceneW = 1920.0;
     double sceneH = 1080.0;
     QVariantList sceneLayers;
+    QString sceneStatus;
     if (state.type == "scene") {
         sceneLayers = buildSceneLayers(state.source, sceneW, sceneH, disabledObjects);
         lwe::Logger::info("lwe-engine", "scene layers loaded: " + QString::number(sceneLayers.size()));
+        if (sceneLayers.isEmpty()) {
+            sceneStatus = QStringLiteral("Scene sem camadas de imagem renderizáveis. Possíveis causas: TEX não suportado, util layers/effects não implementados, ou scene.pkg sem assets decodificáveis.");
+        } else {
+            sceneStatus = QStringLiteral("Scene parcial: camadas de imagem renderizadas sem pipeline completo de efeitos.");
+        }
     }
 
     lwe::WebLocalServer webServer;
@@ -298,6 +304,7 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("sceneHeight", sceneH);
     engine.rootContext()->setContextProperty("engineEffectsJson", parser.value(effectsOpt));
     engine.rootContext()->setContextProperty("engineInitialPropertiesJson", initialPropsJson);
+    engine.rootContext()->setContextProperty("sceneStatus", sceneStatus);
 
     engine.loadFromModule(QStringLiteral("LweEngine"), QStringLiteral("EngineRoot"));
     if (engine.rootObjects().isEmpty()) {

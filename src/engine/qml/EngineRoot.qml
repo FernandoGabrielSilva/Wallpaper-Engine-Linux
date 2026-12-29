@@ -114,8 +114,11 @@ Window {
             visible: (root.kind !== "image" && root.kind !== "video" && root.kind !== "web" && root.kind !== "scene")
                      || (root.kind === "scene" && (typeof sceneLayers === "undefined" || !sceneLayers || sceneLayers.length === 0))
             color: "#aaaaaa"
-            text: root.kind === "scene" ? "Scene nativa: sem camadas renderizáveis (ainda)\n" + root.sourceUrl
-                                        : "Formato não suportado pelo motor nativo\n" + root.sourceUrl
+            text: root.kind === "scene"
+                  ? ("Scene: diagnóstico técnico\n" + (typeof sceneStatus !== "undefined" ? sceneStatus : "sem camadas renderizáveis")
+                     + "\n\nFonte: " + root.sourceUrl
+                     + "\n\nBunk: scene.pkg com effects/util layers; decoder TEX incompleto para alguns TEXB layouts.")
+                  : "Formato não suportado pelo motor nativo\n" + root.sourceUrl
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             width: parent.width * 0.8
