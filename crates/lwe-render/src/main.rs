@@ -9,6 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use wgpu::util::DeviceExt;
 
+mod effects_pass;
+use effects_pass::{parse_effect_pass, f32_param, color_param, EffectKind, EffectPass, EffectExecReport};
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Vertex { pos: [f32; 2], uv: [f32; 2], color: [f32; 4] }
@@ -45,6 +48,9 @@ struct RenderLayer {
     visible: bool,
     tint: [f32; 4],
     diagnostics: Vec<String>,
+    mask: Option<CpuTexture>,
+    effects: Vec<EffectPass>,
+    effect_reports: Vec<EffectExecReport>,
 }
 
 #[derive(Clone)]
@@ -273,8 +279,34 @@ fn load_scene(scene_path: &Path) -> Result<RenderScene> {
         if w <= 0.0 || h <= 0.0 { continue; }
 
         let mut diagnostics = Vec::new();
+        let mut effects: Vec<EffectPass> = Vec::new();
+        let mut effect_reports: Vec<EffectExecReport> = Vec::new();
         if !o.effects.is_empty() {
-            diagnostics.push(format!("effects not rendered ({}): {}", o.effects.len(), o.effects.iter().filter_map(|e| e.name.clone().or_else(|| e.file.clone())).collect::<Vec<_>>().join(", ")));
+            for e in &o.effects {
+                let display_name = e.name.clone().or_else(|| e.file.clone()).unwrap_or_else(|| "unknown".into());
+                let file_name = e.file.clone().unwrap_or_default();
+                // params: merge effect extra + passes[0] values when present
+                let mut params = serde_json::json!({});
+                if let Some(obj) = params.as_object_mut() {
+                    for (k,v) in &e.extra { obj.insert(k.clone(), v.clone()); }
+                    if let Some(first) = e.passes.first() { obj.insert("pass0".into(), first.clone()); }
+                }
+                let parsed = parse_effect_pass(&file_name, params.clone())
+                    .or_else(|| parse_effect_pass(&display_name, params.clone()));
+                if let Some(mut pass) = parsed {
+                    if pass.name.is_empty() || pass.name == "unknown" { pass.name = display_name.clone(); }
+                    // keep display name for reporting
+                    pass.name = if !display_name.is_empty() { display_name.clone() } else { file_name.clone() };
+                    effects.push(pass);
+                    effect_reports.push(EffectExecReport { name: display_name.clone(), executed: false, reason: "queued".into() });
+                } else {
+                    diagnostics.push(format!("effect not implemented: {}", if !file_name.is_empty() { file_name.clone() } else { display_name.clone() }));
+                    effect_reports.push(EffectExecReport { name: display_name.clone(), executed: false, reason: "not implemented".into() });
+                }
+            }
+            if !effects.is_empty() {
+                diagnostics.push(format!("effects queued ({}): {}", effects.len(), effects.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ")));
+            }
         }
         if kind == "particle" || kind == "text" || kind == "sound" {
             diagnostics.push(format!("object kind '{}' not rendered", kind));
@@ -318,8 +350,32 @@ fn load_scene(scene_path: &Path) -> Result<RenderScene> {
         // WE origin is center, y up. Map to top-left y down.
         let x = origin[0] - w / 2.0;
         let y = (scene_h - origin[1]) - h / 2.0;
+        // mask (generic): look for common keys
+        let mask = ["mask","ma","maskimage","mask_texture"].iter().find_map(|k| {
+            o.extra.get(*k).and_then(|v| v.as_str()).and_then(|p| {
+                let path = scene_dir.join(p);
+                if path.exists() { load_texture(&path).ok() } else { None }
+            })
+        });
+
+        let mut texture = texture;
+        if let Some(mask_tex) = &mask {
+            if mask_tex.width == texture.width && mask_tex.height == texture.height {
+                for i in 0..(texture.width*texture.height) as usize {
+                    let m = &mask_tex.rgba[i*4..i*4+4];
+                    let luma = (0.299*m[0] as f32 + 0.587*m[1] as f32 + 0.114*m[2] as f32) / 255.0;
+                    let ma = (m[3] as f32 / 255.0).max(luma);
+                    let a = texture.rgba[i*4+3] as f32 / 255.0;
+                    texture.rgba[i*4+3] = ((a * ma) * 255.0).clamp(0.0,255.0) as u8;
+                }
+                diagnostics.push("mask applied (CPU alpha multiply, same-size)".into());
+            } else {
+                diagnostics.push(format!("mask texture size mismatch ({}x{} vs {}x{}), mask not applied", mask_tex.width, mask_tex.height, texture.width, texture.height));
+            }
+        }
+
         let blend = o.extra.get("blend").and_then(|v| v.as_str()).map(BlendMode::parse).unwrap_or(BlendMode::Normal);
-        layers.push(RenderLayer { name, kind, texture, x, y, w, h, rotation_deg: angles[2], opacity: alpha.clamp(0.0,1.0), blend, visible:true, tint: [1.0,1.0,1.0,1.0], diagnostics });
+        layers.push(RenderLayer { name, kind, texture, x, y, w, h, rotation_deg: angles[2], opacity: alpha.clamp(0.0,1.0), blend, visible:true, tint: [1.0,1.0,1.0,1.0], diagnostics, mask: None, effects, effect_reports });
     }
 
     if layers.is_empty() {
@@ -376,6 +432,145 @@ fn rotate_point(px:f32, py:f32, cx:f32, cy:f32, deg:f32) -> [f32;2] {
     [cx + dx*c - dy*s, cy + dx*s + dy*c]
 }
 
+
+struct GpuTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+fn make_target(device: &wgpu::Device, width:u32, height:u32, label:&str) -> GpuTarget {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    GpuTarget { texture, view, width, height }
+}
+
+fn make_pipeline_fmt(device: &wgpu::Device, layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, format: wgpu::TextureFormat, mode: &BlendMode, label:&str) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState { module: shader, entry_point: "vs_main", buffers: &[wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &[
+            wgpu::VertexAttribute{offset:0,shader_location:0,format:wgpu::VertexFormat::Float32x2},
+            wgpu::VertexAttribute{offset:8,shader_location:1,format:wgpu::VertexFormat::Float32x2},
+            wgpu::VertexAttribute{offset:16,shader_location:2,format:wgpu::VertexFormat::Float32x4},
+        ] }], compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState { module: shader, entry_point: "fs_main", targets: &[Some(wgpu::ColorTargetState { format, blend: Some(blend_state(mode)), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn quad_vertices(x0:f32,y0:f32,x1:f32,y1:f32, out_w:u32,out_h:u32, rotation_deg:f32, color:[f32;4]) -> [Vertex;6] {
+    let to_ndc = |x:f32,y:f32| -> [f32;2] { [(x / out_w as f32) * 2.0 - 1.0, 1.0 - (y / out_h as f32) * 2.0] };
+    let cx = (x0+x1)/2.0; let cy = (y0+y1)/2.0;
+    let p00 = rotate_point(x0,y0,cx,cy,rotation_deg);
+    let p10 = rotate_point(x1,y0,cx,cy,rotation_deg);
+    let p01 = rotate_point(x0,y1,cx,cy,rotation_deg);
+    let p11 = rotate_point(x1,y1,cx,cy,rotation_deg);
+    [
+        Vertex{pos:to_ndc(p00[0],p00[1]), uv:[0.0,0.0], color},
+        Vertex{pos:to_ndc(p01[0],p01[1]), uv:[0.0,1.0], color},
+        Vertex{pos:to_ndc(p10[0],p10[1]), uv:[1.0,0.0], color},
+        Vertex{pos:to_ndc(p10[0],p10[1]), uv:[1.0,0.0], color},
+        Vertex{pos:to_ndc(p01[0],p01[1]), uv:[0.0,1.0], color},
+        Vertex{pos:to_ndc(p11[0],p11[1]), uv:[1.0,1.0], color},
+    ]
+}
+
+fn full_quad(color:[f32;4]) -> [Vertex;6] {
+    [
+        Vertex{pos:[-1.0,-1.0],uv:[0.0,1.0],color}, Vertex{pos:[-1.0,1.0],uv:[0.0,0.0],color}, Vertex{pos:[1.0,-1.0],uv:[1.0,1.0],color},
+        Vertex{pos:[1.0,-1.0],uv:[1.0,1.0],color}, Vertex{pos:[-1.0,1.0],uv:[0.0,0.0],color}, Vertex{pos:[1.0,1.0],uv:[1.0,0.0],color},
+    ]
+}
+
+fn draw_textured_quad(
+    device:&wgpu::Device, queue:&wgpu::Queue, encoder:&mut wgpu::CommandEncoder,
+    target:&wgpu::TextureView, pipeline:&wgpu::RenderPipeline, bind_layout:&wgpu::BindGroupLayout, sampler:&wgpu::Sampler,
+    src_texture:&wgpu::TextureView, vertices:&[Vertex;6], uniforms:[f32;4], load: wgpu::LoadOp<wgpu::Color>,
+) {
+    let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("vb"), contents: bytemuck::cast_slice(vertices), usage: wgpu::BufferUsages::VERTEX });
+    let ub = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ub"), contents: bytemuck::cast_slice(&uniforms), usage: wgpu::BufferUsages::UNIFORM });
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("bg"), layout: bind_layout, entries: &[
+        wgpu::BindGroupEntry { binding:0, resource: wgpu::BindingResource::TextureView(src_texture) },
+        wgpu::BindGroupEntry { binding:1, resource: wgpu::BindingResource::Sampler(sampler) },
+        wgpu::BindGroupEntry { binding:2, resource: ub.as_entire_binding() },
+    ]});
+    let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("rp"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: None, occlusion_query_set: None, timestamp_writes: None,
+    });
+    rp.set_pipeline(pipeline);
+    rp.set_bind_group(0, &bg, &[]);
+    rp.set_vertex_buffer(0, vb.slice(..));
+    rp.draw(0..6, 0..1);
+}
+
+fn upload_cpu_texture(device:&wgpu::Device, queue:&wgpu::Queue, tex:&CpuTexture, label:&str) -> wgpu::Texture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label), size: wgpu::Extent3d { width: tex.width.max(1), height: tex.height.max(1), depth_or_array_layers:1 },
+        mip_level_count:1, sample_count:1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats:&[],
+    });
+    queue.write_texture(wgpu::ImageCopyTexture { texture:&texture, mip_level:0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, &tex.rgba, wgpu::ImageDataLayout { offset:0, bytes_per_row: Some(4*tex.width.max(1)), rows_per_image: Some(tex.height.max(1)) }, wgpu::Extent3d { width: tex.width.max(1), height: tex.height.max(1), depth_or_array_layers:1 });
+    texture
+}
+
+fn apply_effect_pass(
+    device:&wgpu::Device, queue:&wgpu::Queue,
+    bind_layout:&wgpu::BindGroupLayout, sampler:&wgpu::Sampler,
+    effect_shader:&wgpu::ShaderModule,
+    input:&GpuTarget, output:&GpuTarget, effect:&EffectPass,
+) -> EffectExecReport {
+    let (uniforms, blend_name) = match effect.kind {
+        EffectKind::Opacity => {
+            let opacity = f32_param(&effect.params, &["opacity","alpha","value"], 1.0).clamp(0.0,1.0);
+            ([opacity, 0.0, 0.0, 0.0], "opacity")
+        }
+        EffectKind::Tint => {
+            let c = color_param(&effect.params, &["color","tint","tintcolor"], [1.0,1.0,1.0]);
+            let amount = f32_param(&effect.params, &["amount","strength","alpha","opacity"], 1.0).clamp(0.0,1.0);
+            ([c[0], c[1], c[2], amount], "tint")
+        }
+        EffectKind::Blur => {
+            let radius = f32_param(&effect.params, &["size","radius","blur","strength"], 2.0).max(0.0).min(32.0);
+            ([radius / input.width.max(1) as f32, radius / input.height.max(1) as f32, 0.0, 0.0], "blur")
+        }
+        EffectKind::Blend => {
+            let amount = f32_param(&effect.params, &["blend","opacity","alpha","amount"], 1.0).clamp(0.0,1.0);
+            ([amount, 0.0, 0.0, 0.0], "blend")
+        }
+    };
+
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("effect-pipeline"),
+        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("epl"), bind_group_layouts: &[bind_layout], push_constant_ranges: &[] })),
+        vertex: wgpu::VertexState { module: effect_shader, entry_point: "vs_main", buffers: &[wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &[
+            wgpu::VertexAttribute{offset:0,shader_location:0,format:wgpu::VertexFormat::Float32x2},
+            wgpu::VertexAttribute{offset:8,shader_location:1,format:wgpu::VertexFormat::Float32x2},
+            wgpu::VertexAttribute{offset:16,shader_location:2,format:wgpu::VertexFormat::Float32x4},
+        ] }], compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState { module: effect_shader, entry_point: match effect.kind { EffectKind::Opacity => "fs_opacity", EffectKind::Tint => "fs_tint", EffectKind::Blur => "fs_blur", EffectKind::Blend => "fs_blend" }, targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba8UnormSrgb, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+        primitive: wgpu::PrimitiveState::default(), depth_stencil: None, multisample: wgpu::MultisampleState::default(), multiview: None, cache: None,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("effect-enc") });
+    draw_textured_quad(device, queue, &mut encoder, &output.view, &pipeline, bind_layout, sampler, &input.view, &full_quad([1.0,1.0,1.0,1.0]), uniforms, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+    queue.submit(Some(encoder.finish()));
+    EffectExecReport { name: effect.name.clone(), executed: true, reason: format!("executed {blend_name} pass") }
+}
+
 fn render_scene(scene: &RenderScene, out_w: u32, out_h: u32) -> Result<Vec<u8>> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -391,6 +586,7 @@ fn render_scene(scene: &RenderScene, out_w: u32, out_h: u32) -> Result<Vec<u8>> 
     }, None)).context("request device")?;
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shader"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+    let effect_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("effect-shader"), source: wgpu::ShaderSource::Wgsl(EFFECT_SHADER.into()) });
     let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("bind"), entries: &[
             wgpu::BindGroupLayoutEntry { binding:0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled:false }, count: None },
@@ -400,90 +596,86 @@ fn render_scene(scene: &RenderScene, out_w: u32, out_h: u32) -> Result<Vec<u8>> 
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("pl"), bind_group_layouts: &[&bind_layout], push_constant_ranges: &[] });
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let p_normal = make_pipeline(&device, &pipeline_layout, &shader, format, &BlendMode::Normal);
-    let p_add = make_pipeline(&device, &pipeline_layout, &shader, format, &BlendMode::Additive);
-    let p_mul = make_pipeline(&device, &pipeline_layout, &shader, format, &BlendMode::Multiply);
-    let p_screen = make_pipeline(&device, &pipeline_layout, &shader, format, &BlendMode::Screen);
+    let p_normal = make_pipeline_fmt(&device, &pipeline_layout, &shader, format, &BlendMode::Normal, "p-normal");
+    let p_add = make_pipeline_fmt(&device, &pipeline_layout, &shader, format, &BlendMode::Additive, "p-add");
+    let p_mul = make_pipeline_fmt(&device, &pipeline_layout, &shader, format, &BlendMode::Multiply, "p-mul");
+    let p_screen = make_pipeline_fmt(&device, &pipeline_layout, &shader, format, &BlendMode::Screen, "p-screen");
 
-    let target_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("target"), size: wgpu::Extent3d { width: out_w, height: out_h, depth_or_array_layers: 1 },
-        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-        format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
-    });
-    let target_view = target_tex.create_view(&Default::default());
+    let scene_target = make_target(&device, out_w, out_h, "scene-target");
+    let layer_a = make_target(&device, out_w, out_h, "layer-a");
+    let layer_b = make_target(&device, out_w, out_h, "layer-b");
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::FilterMode::Linear, ..Default::default() });
 
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("enc") });
+    // clear scene target
     {
-        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("rp"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &target_view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r:0.0,g:0.0,b:0.0,a:1.0 }), store: wgpu::StoreOp::Store } })],
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("clear") });
+        let _rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear-rp"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &scene_target.view, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r:0.0,g:0.0,b:0.0,a:1.0 }), store: wgpu::StoreOp::Store } })],
             depth_stencil_attachment: None, occlusion_query_set: None, timestamp_writes: None,
         });
-
-        let scale = (out_w as f32 / scene.width).min(out_h as f32 / scene.height);
-        let draw_w = scene.width * scale;
-        let draw_h = scene.height * scale;
-        let off_x = (out_w as f32 - draw_w) / 2.0;
-        let off_y = (out_h as f32 - draw_h) / 2.0;
-        let to_ndc = |x:f32,y:f32| -> [f32;2] { [(x / out_w as f32) * 2.0 - 1.0, 1.0 - (y / out_h as f32) * 2.0] };
-
-        for layer in &scene.layers {
-            let pipe = match layer.blend {
-                BlendMode::Normal => &p_normal,
-                BlendMode::Additive => &p_add,
-                BlendMode::Multiply => &p_mul,
-                BlendMode::Screen => &p_screen,
-            };
-            rp.set_pipeline(pipe);
-
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(&layer.name), size: wgpu::Extent3d { width: layer.texture.width, height: layer.texture.height, depth_or_array_layers:1 },
-                mip_level_count:1, sample_count:1, dimension: wgpu::TextureDimension::D2, format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats:&[],
-            });
-            queue.write_texture(wgpu::ImageCopyTexture { texture:&tex, mip_level:0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, &layer.texture.rgba, wgpu::ImageDataLayout { offset:0, bytes_per_row: Some(4*layer.texture.width), rows_per_image: Some(layer.texture.height) }, wgpu::Extent3d { width: layer.texture.width, height: layer.texture.height, depth_or_array_layers:1 });
-            let view = tex.create_view(&Default::default());
-
-            let x0 = off_x + layer.x * scale;
-            let y0 = off_y + layer.y * scale;
-            let x1 = x0 + layer.w * scale;
-            let y1 = y0 + layer.h * scale;
-            let cx = (x0+x1)/2.0; let cy = (y0+y1)/2.0;
-            let p00 = rotate_point(x0,y0,cx,cy,layer.rotation_deg);
-            let p10 = rotate_point(x1,y0,cx,cy,layer.rotation_deg);
-            let p01 = rotate_point(x0,y1,cx,cy,layer.rotation_deg);
-            let p11 = rotate_point(x1,y1,cx,cy,layer.rotation_deg);
-            let c = [layer.tint[0], layer.tint[1], layer.tint[2], layer.opacity];
-            let verts = [
-                Vertex{pos:to_ndc(p00[0],p00[1]), uv:[0.0,0.0], color:c},
-                Vertex{pos:to_ndc(p01[0],p01[1]), uv:[0.0,1.0], color:c},
-                Vertex{pos:to_ndc(p10[0],p10[1]), uv:[1.0,0.0], color:c},
-                Vertex{pos:to_ndc(p10[0],p10[1]), uv:[1.0,0.0], color:c},
-                Vertex{pos:to_ndc(p01[0],p01[1]), uv:[0.0,1.0], color:c},
-                Vertex{pos:to_ndc(p11[0],p11[1]), uv:[1.0,1.0], color:c},
-            ];
-            let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("vb"), contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::VERTEX });
-            let uniforms: [f32;4] = [layer.opacity, 0.0, 0.0, 0.0];
-            let ub = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ub"), contents: bytemuck::cast_slice(&uniforms), usage: wgpu::BufferUsages::UNIFORM });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("bg"), layout: &bind_layout, entries: &[
-                wgpu::BindGroupEntry { binding:0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding:1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding:2, resource: ub.as_entire_binding() },
-            ]});
-            rp.set_bind_group(0, &bg, &[]);
-            rp.set_vertex_buffer(0, vb.slice(..));
-            rp.draw(0..6, 0..1);
-        }
+        drop(_rp);
+        queue.submit(Some(encoder.finish()));
     }
 
+    let scale = (out_w as f32 / scene.width).min(out_h as f32 / scene.height);
+    let draw_w = scene.width * scale;
+    let draw_h = scene.height * scale;
+    let off_x = (out_w as f32 - draw_w) / 2.0;
+    let off_y = (out_h as f32 - draw_h) / 2.0;
+
+    for layer in &scene.layers {
+        // 1) render layer into layer_a (transparent background)
+        let tex = upload_cpu_texture(&device, &queue, &layer.texture, &layer.name);
+        let tex_view = tex.create_view(&Default::default());
+        let x0 = off_x + layer.x * scale;
+        let y0 = off_y + layer.y * scale;
+        let x1 = x0 + layer.w * scale;
+        let y1 = y0 + layer.h * scale;
+        let color = [layer.tint[0], layer.tint[1], layer.tint[2], layer.opacity.clamp(0.0,1.0)];
+        let verts = quad_vertices(x0,y0,x1,y1,out_w,out_h,layer.rotation_deg,color);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("layer-enc") });
+        draw_textured_quad(&device, &queue, &mut encoder, &layer_a.view, &p_normal, &bind_layout, &sampler, &tex_view, &verts, [1.0,0.0,0.0,0.0], wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+        queue.submit(Some(encoder.finish()));
+
+        // 2) effect passes (ping-pong A/B)
+        let mut current_is_a = true;
+        for effect in &layer.effects {
+            let (input, output) = if current_is_a { (&layer_a, &layer_b) } else { (&layer_b, &layer_a) };
+            let report = apply_effect_pass(&device, &queue, &bind_layout, &sampler, &effect_shader, input, output, effect);
+            println!("  effect-exec: layer='{}' effect='{}' => {}", layer.name, report.name, report.reason);
+            if matches!(effect.kind, EffectKind::Blur) {
+                // second pass for stronger blur (same kernel, extra pass)
+                let (input2, output2) = if current_is_a { (&layer_b, &layer_a) } else { (&layer_a, &layer_b) };
+                let second = effect.clone();
+                let _report2 = apply_effect_pass(&device, &queue, &bind_layout, &sampler, &effect_shader, input2, output2, &second);
+                println!("  effect-exec: layer='{}' effect='{}' => executed blur pass 2", layer.name, effect.name);
+                continue;
+            }
+            current_is_a = !current_is_a;
+        }
+        let final_layer_view = if current_is_a { &layer_a.view } else { &layer_b.view };
+
+        // 3) composite into scene target
+        let comp_pipe = match layer.blend {
+            BlendMode::Normal => &p_normal,
+            BlendMode::Additive => &p_add,
+            BlendMode::Multiply => &p_mul,
+            BlendMode::Screen => &p_screen,
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("compose-enc") });
+        draw_textured_quad(&device, &queue, &mut encoder, &scene_target.view, comp_pipe, &bind_layout, &sampler, final_layer_view, &full_quad([1.0,1.0,1.0,1.0]), [1.0,0.0,0.0,0.0], wgpu::LoadOp::Load);
+        queue.submit(Some(encoder.finish()));
+    }
+
+    // readback
     let bytes_per_pixel = 4u32;
     let unpadded_bytes_per_row = out_w * bytes_per_pixel;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
     let buffer_size = (padded_bytes_per_row * out_h) as u64;
     let readback = device.create_buffer(&wgpu::BufferDescriptor { label: Some("readback"), size: buffer_size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-    encoder.copy_texture_to_buffer(wgpu::ImageCopyTexture { texture: &target_tex, mip_level:0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, wgpu::ImageCopyBuffer { buffer: &readback, layout: wgpu::ImageDataLayout { offset:0, bytes_per_row: Some(padded_bytes_per_row), rows_per_image: Some(out_h) } }, wgpu::Extent3d { width: out_w, height: out_h, depth_or_array_layers:1 });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback-enc") });
+    encoder.copy_texture_to_buffer(wgpu::ImageCopyTexture { texture: &scene_target.texture, mip_level:0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All }, wgpu::ImageCopyBuffer { buffer: &readback, layout: wgpu::ImageDataLayout { offset:0, bytes_per_row: Some(padded_bytes_per_row), rows_per_image: Some(out_h) } }, wgpu::Extent3d { width: out_w, height: out_h, depth_or_array_layers:1 });
     queue.submit(Some(encoder.finish()));
     let slice = readback.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -649,6 +841,46 @@ fn show_window_image(width: u32, height: u32, rgba: &[u8], title: &str) -> Resul
     event_loop.run_app(&mut app)?;
     Ok(())
 }
+
+const EFFECT_SHADER: &str = r#"
+struct Uniforms { p0: f32, p1: f32, p2: f32, p3: f32 };
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var<uniform> u: Uniforms;
+struct VsIn { @location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32> };
+struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
+@vertex fn vs_main(in: VsIn) -> VsOut { var out: VsOut; out.pos = vec4<f32>(in.pos, 0.0, 1.0); out.uv = in.uv; out.color = in.color; return out; }
+
+@fragment fn fs_opacity(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(t, samp, in.uv);
+  return vec4<f32>(c.rgb, c.a * clamp(u.p0, 0.0, 1.0));
+}
+@fragment fn fs_tint(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(t, samp, in.uv);
+  let tint = vec3<f32>(u.p0, u.p1, u.p2);
+  let amount = clamp(u.p3, 0.0, 1.0);
+  let mixed = mix(c.rgb, c.rgb * tint, amount);
+  return vec4<f32>(mixed, c.a);
+}
+@fragment fn fs_blur(in: VsOut) -> @location(0) vec4<f32> {
+  let radius = vec2<f32>(u.p0, u.p1);
+  var sum = vec4<f32>(0.0);
+  var count = 0.0;
+  for (var x: i32 = -2; x <= 2; x = x + 1) {
+    for (var y: i32 = -2; y <= 2; y = y + 1) {
+      let off = vec2<f32>(f32(x), f32(y)) * radius;
+      sum = sum + textureSample(t, samp, in.uv + off);
+      count = count + 1.0;
+    }
+  }
+  return sum / count;
+}
+@fragment fn fs_blend(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(t, samp, in.uv);
+  let amount = clamp(u.p0, 0.0, 1.0);
+  return vec4<f32>(c.rgb, c.a * amount);
+}
+"#;
 
 const SHADER: &str = r#"
 struct Uniforms { opacity: f32, _a:f32, _b:f32, _c:f32 };
