@@ -310,6 +310,7 @@ private slots:
         wp.close();
 
         lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
         cfg.engineBinary = fakeEngine;
         cfg.pauseOnBattery = true;
         lwe::WallpaperDaemon daemon(cfg);
@@ -383,6 +384,7 @@ private slots:
         wp.close();
 
         lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
         cfg.engineBinary = fakeEngine;
         lwe::WallpaperDaemon daemon(cfg);
         QCOMPARE(daemon.activeCount(), 0);
@@ -422,6 +424,7 @@ private slots:
         wp.close();
 
         lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
         cfg.engineBinary = fakeEngine;
         cfg.pauseOnFullscreen = true;
         lwe::WallpaperDaemon daemon(cfg);
@@ -479,6 +482,7 @@ private slots:
         qint64 enginePid = 0;
         {
             lwe::AppConfig cfg = lwe::AppConfig::defaults();
+            cfg.renderEngine = "external";
             cfg.engineBinary = fakeEngine;
             lwe::WallpaperDaemon daemon(cfg);
             QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
@@ -523,6 +527,7 @@ private slots:
         wp.close();
 
         lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
         cfg.engineBinary = "/bin/true";
         lwe::WallpaperDaemon daemon(cfg);
         QCOMPARE(daemon.activeCount(), 0);
@@ -578,6 +583,118 @@ private slots:
         QVERIFY(reloaded.pauseOnFullscreen);
         QVERIFY(reloaded.pauseOnBattery);
         QCOMPARE(reloaded.pauseOnFullscreenApps, (QStringList{"steam", "mpv", "discord"}));
+    }
+
+    void configNativeDefaultsAndNewFields() {
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        QCOMPARE(cfg.renderEngine, QString("native"));
+        QCOMPARE(cfg.nativeEngineBinary, QString());
+        QVERIFY(cfg.showTrayIcon);
+        QVERIFY(cfg.minimizeToTray);
+        QVERIFY(cfg.closeToTray);
+        QVERIFY(!cfg.startWithSystem);
+        QVERIFY(cfg.startInBackground);
+        QVERIFY(cfg.restoreOnStartup);
+        QCOMPARE(cfg.fullscreenMode, 1);
+        QVERIFY(!cfg.pauseOnMaximized);
+        QCOMPARE(cfg.fpsOnBattery, 0);
+        QCOMPARE(cfg.idlePauseSeconds, 0);
+        QVERIFY(!cfg.pauseOnLock);
+        QVERIFY(cfg.audioDevice.isEmpty());
+        QVERIFY(!cfg.automuteOthers);
+        QCOMPARE(cfg.audioSensitivity, 1.0f);
+        QCOMPARE(cfg.pageSize, 24);
+        QVERIFY(cfg.wallpaperEffects.isEmpty());
+        QVERIFY(cfg.disabledObjects.isEmpty());
+        QVERIFY(cfg.playlists.isEmpty());
+        QVERIFY(cfg.activePlaylist.isEmpty());
+        QVERIFY(!cfg.playlistRunning);
+
+        cfg.renderEngine = "external";
+        cfg.nativeEngineBinary = "/tmp/lwe-engine";
+        cfg.showTrayIcon = false;
+        cfg.minimizeToTray = false;
+        cfg.closeToTray = false;
+        cfg.startWithSystem = true;
+        cfg.startInBackground = false;
+        cfg.restoreOnStartup = false;
+        cfg.fullscreenMode = 2;
+        cfg.pauseOnMaximized = true;
+        cfg.fpsOnBattery = 24;
+        cfg.idlePauseSeconds = 300;
+        cfg.pauseOnLock = true;
+        cfg.audioDevice = "alsa_output.test";
+        cfg.automuteOthers = true;
+        cfg.audioSensitivity = 0.75f;
+        cfg.pageSize = 48;
+        cfg.wallpaperEffects.insert("/tmp/wp", QVariantMap{{"brightness", 0.8}});
+        cfg.disabledObjects.insert("/tmp/wp", QStringList{"Layer 1"});
+        cfg.playlists = QVariantList{QVariantMap{{"name","Day"},{"items", QStringList{"/a","/b"}},{"intervalMinutes", 15},{"shuffle", true},{"mode","interval"},{"schedule", QVariantList{}},{"transition","random"}}};
+        cfg.activePlaylist = "Day";
+        cfg.playlistRunning = true;
+        lwe::MonitorConfig mc;
+        mc.audioDevice = "monitor-dev";
+        cfg.monitors.insert("HDMI-A-1", mc);
+
+        const QJsonObject o = lwe::Config::toJson(cfg);
+        const lwe::AppConfig back = lwe::Config::fromJson(o);
+        QCOMPARE(back.renderEngine, QString("external"));
+        QCOMPARE(back.nativeEngineBinary, QString("/tmp/lwe-engine"));
+        QVERIFY(!back.showTrayIcon);
+        QVERIFY(!back.minimizeToTray);
+        QVERIFY(!back.closeToTray);
+        QVERIFY(back.startWithSystem);
+        QVERIFY(!back.startInBackground);
+        QVERIFY(!back.restoreOnStartup);
+        QCOMPARE(back.fullscreenMode, 2);
+        QVERIFY(back.pauseOnMaximized);
+        QCOMPARE(back.fpsOnBattery, 24);
+        QCOMPARE(back.idlePauseSeconds, 300);
+        QVERIFY(back.pauseOnLock);
+        QCOMPARE(back.audioDevice, QString("alsa_output.test"));
+        QVERIFY(back.automuteOthers);
+        QCOMPARE(back.audioSensitivity, 0.75f);
+        QCOMPARE(back.pageSize, 48);
+        QCOMPARE(back.wallpaperEffects.value("/tmp/wp").toMap().value("brightness").toDouble(), 0.8);
+        QCOMPARE(back.disabledObjects.value("/tmp/wp").toStringList(), (QStringList{"Layer 1"}));
+        QCOMPARE(back.playlists.size(), 1);
+        QCOMPARE(back.activePlaylist, QString("Day"));
+        QVERIFY(back.playlistRunning);
+        QCOMPARE(back.monitors.value("HDMI-A-1").audioDevice, QString("monitor-dev"));
+    }
+
+    void pathsDefaultAssetsDir() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString assets = dir.filePath("steamapps/common/wallpaper_engine/assets");
+        QVERIFY(QDir().mkpath(assets));
+        const QString found = lwe::Paths::findAssetsDirIn(QStringList{dir.path()});
+        QCOMPARE(found, assets);
+    }
+
+    void wallpaperTypeImageAndFilterApplication() {
+        QCOMPARE(lwe::wallpaperTypeFromString("image"), lwe::WallpaperType::Image);
+        QCOMPARE(lwe::wallpaperTypeFromString("gif"), lwe::WallpaperType::Image);
+        QCOMPARE(lwe::wallpaperTypeName(lwe::WallpaperType::Image), QString("image"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir root(dir.filePath("content/431960"));
+        QVERIFY(root.mkpath("."));
+        const QString appDir = root.filePath("100");
+        QVERIFY(QDir().mkpath(appDir));
+        QFile pj(appDir + "/project.json");
+        QVERIFY(pj.open(QIODevice::WriteOnly));
+        pj.write(R"({"title":"App","type":"application","file":"app.exe"})");
+        pj.close();
+        QFile f(appDir + "/app.exe");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+
+        lwe::SteamLibraryScanner scanner({root.path()});
+        const auto projects = scanner.scan();
+        QCOMPARE(projects.size(), 0);
     }
 };
 

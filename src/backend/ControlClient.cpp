@@ -26,17 +26,21 @@ QString ControlClient::socketPath(const QString& key) {
     return QDir(Paths::controlSocketDir()).filePath(key + ".sock");
 }
 
-static int transitionIndex(const QString& name) {
+QStringList ControlClient::transitionNames() {
     static const QStringList kEffects = {
         "fade", "mosaic", "diffuse", "horizontal_slide", "vertical_slide", "horizontal_fade",
         "vertical_fade", "clouds", "burnt_paper", "circular", "zipper", "door", "lines", "zoom",
         "drip", "pixelate", "bricks", "paint", "fade_to_black", "twister", "black_hole", "crt",
         "radial_wipe", "glass_shatter", "bullets", "ice", "boilover"
     };
+    return kEffects;
+}
+
+int ControlClient::transitionIndex(const QString& name) {
     const QString t = name.trimmed().toLower();
     if (t == "none") return -1;
     if (t == "random") return -2;
-    const int idx = kEffects.indexOf(t);
+    const int idx = transitionNames().indexOf(t);
     return idx >= 0 ? idx : 0; // fade
 }
 

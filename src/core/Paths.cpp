@@ -93,4 +93,35 @@ QStringList Paths::defaultWorkshopRoots() {
     return roots;
 }
 
+QString Paths::findAssetsDirIn(const QStringList& roots) {
+    for (const QString& root : roots) {
+        if (root.isEmpty()) continue;
+        const QString candidate = QDir(root).filePath("steamapps/common/wallpaper_engine/assets");
+        if (QDir(candidate).exists()) return candidate;
+    }
+    return {};
+}
+
+QString Paths::defaultAssetsDir() {
+    QStringList libraries;
+    const QString primary = defaultSteamRoot();
+    libraries.append(primary);
+    const QStringList vdfFiles = {
+        QDir(primary).filePath("steamapps/libraryfolders.vdf"),
+        QDir::homePath() + "/.steam/steam/steamapps/libraryfolders.vdf",
+    };
+    for (const QString& vdf : vdfFiles) {
+        QFile f(vdf);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        for (const auto& lib : parseLibraryFolders(f.readAll())) {
+            if (!libraries.contains(lib)) libraries.append(lib);
+        }
+    }
+    const QString found = findAssetsDirIn(libraries);
+    if (!found.isEmpty()) return found;
+    const QString local = QDir(primary).filePath("steamapps/common/wallpaper_engine/assets");
+    if (QDir(local).exists()) return local;
+    return {};
+}
+
 } // namespace lwe

@@ -26,6 +26,10 @@ QVector<WallpaperProject> SteamLibraryScanner::scan() const {
         for (const auto& entry : entries) {
             if (!looksLikeWallpaperDir(entry.absoluteFilePath())) continue;
             auto project = WallpaperProject::fromProjectJson(entry.absoluteFilePath(), true);
+            if (project.type == WallpaperType::Application) {
+                Logger::info("steam", "skipping unsupported application wallpaper: " + project.path);
+                continue;
+            }
             if (project.valid) out.push_back(std::move(project));
         }
         Logger::info("steam", "found " + QString::number(out.size()) + " wallpaper(s) so far");

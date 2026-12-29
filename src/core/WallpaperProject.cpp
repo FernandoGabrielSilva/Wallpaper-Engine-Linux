@@ -13,6 +13,7 @@ QString wallpaperTypeName(WallpaperType type) {
     case WallpaperType::Video: return "video";
     case WallpaperType::Web: return "web";
     case WallpaperType::Application: return "application";
+    case WallpaperType::Image: return "image";
     case WallpaperType::Unknown: return "unknown";
     }
     return "unknown";
@@ -24,6 +25,7 @@ WallpaperType wallpaperTypeFromString(const QString& s) {
     if (t == "video") return WallpaperType::Video;
     if (t == "web") return WallpaperType::Web;
     if (t == "application") return WallpaperType::Application;
+    if (t == "image" || t == "gif") return WallpaperType::Image;
     return WallpaperType::Unknown;
 }
 
