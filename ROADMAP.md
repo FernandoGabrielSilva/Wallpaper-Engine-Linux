@@ -10,6 +10,8 @@
 - [x] Rust/wgpu prototype renders Bunk basic image layers to PNG (no C++ renderer).
 - [x] Typed scene graph (Rust) + effect registry metadata for top audit effects.
 - [x] Universal composition prototype: image/solid/fullscreen/composite placeholders, alpha, blend modes, 2D transform/rotation, per-layer PNG dumps, batch render over real Workshop scenes.
+- [x] Render targets + executable WGSL effect passes (opacity/tint/blur/blend) with real execution logs (prototype, not WE-accurate).
+- [ ] Real composite/FBO semantics, mask pass in GPU, WE-accurate effect params/shaders.
 - [ ] Full typed graph runtime (material/shader/particle/animation/property bindings).
 - [ ] Full TEX format coverage + tests against real library samples.
 - [ ] Effect registry + render passes (blur/blend/mask/color/opacity/water/shake/etc.).

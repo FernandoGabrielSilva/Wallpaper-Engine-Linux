@@ -20,11 +20,15 @@ pub struct PkgArchive {
 impl PkgArchive {
     pub fn open(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        if bytes.len() < 16 { return Err("pkg too small".into()); }
+        if bytes.len() < 16 {
+            return Err("pkg too small".into());
+        }
         let mut off = 0usize;
         let read_u32 = |b: &[u8], off: &mut usize| -> Result<u32, String> {
-            if *off + 4 > b.len() { return Err("truncated pkg".into()); }
-            let v = u32::from_le_bytes(b[*off..*off+4].try_into().unwrap());
+            if *off + 4 > b.len() {
+                return Err("truncated pkg".into());
+            }
+            let v = u32::from_le_bytes(b[*off..*off + 4].try_into().unwrap());
             *off += 4;
             Ok(v)
         };
@@ -32,7 +36,7 @@ impl PkgArchive {
         if magic_len < 4 || magic_len > 64 || off + magic_len > bytes.len() {
             return Err("invalid pkg magic".into());
         }
-        let version = String::from_utf8_lossy(&bytes[off..off+magic_len]).to_string();
+        let version = String::from_utf8_lossy(&bytes[off..off + magic_len]).to_string();
         off += magic_len;
         if !version.starts_with("PKGV") {
             return Err(format!("unsupported pkg magic: {version}"));
@@ -41,12 +45,21 @@ impl PkgArchive {
         let mut entries = BTreeMap::new();
         for _ in 0..entry_count {
             let name_len = read_u32(&bytes, &mut off)? as usize;
-            if off + name_len > bytes.len() { return Err("truncated pkg entry name".into()); }
-            let name = String::from_utf8_lossy(&bytes[off..off+name_len]).to_string();
+            if off + name_len > bytes.len() {
+                return Err("truncated pkg entry name".into());
+            }
+            let name = String::from_utf8_lossy(&bytes[off..off + name_len]).to_string();
             off += name_len;
             let entry_offset = read_u32(&bytes, &mut off)? as usize;
             let size = read_u32(&bytes, &mut off)? as usize;
-            entries.insert(name.to_lowercase(), PkgEntry { name, offset: entry_offset, size });
+            entries.insert(
+                name.to_lowercase(),
+                PkgEntry {
+                    name,
+                    offset: entry_offset,
+                    size,
+                },
+            );
         }
         let data = bytes[off..].to_vec();
         // Validate bounds
@@ -55,7 +68,12 @@ impl PkgArchive {
                 return Err(format!("pkg entry out of bounds: {}", e.name));
             }
         }
-        Ok(Self { path: path.to_path_buf(), version, entries, data })
+        Ok(Self {
+            path: path.to_path_buf(),
+            version,
+            entries,
+            data,
+        })
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -67,8 +85,11 @@ impl PkgArchive {
     }
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
-        let e = self.entries.get(&name.to_lowercase()).ok_or_else(|| format!("missing entry: {name}"))?;
-        Ok(self.data[e.offset..e.offset+e.size].to_vec())
+        let e = self
+            .entries
+            .get(&name.to_lowercase())
+            .ok_or_else(|| format!("missing entry: {name}"))?;
+        Ok(self.data[e.offset..e.offset + e.size].to_vec())
     }
 
     pub fn materialize(&self, out_dir: &Path) -> Result<PathBuf, String> {
@@ -80,8 +101,12 @@ impl PkgArchive {
             }
             let rel = e.name.replace('\\', "/");
             let out = out_dir.join(&rel);
-            if let Some(parent) = out.parent() { fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?; }
-            fs::write(&out, &self.data[e.offset..e.offset+e.size]).map_err(|e| format!("write {}: {e}", out.display()))?;
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+            }
+            fs::write(&out, &self.data[e.offset..e.offset + e.size])
+                .map_err(|e| format!("write {}: {e}", out.display()))?;
         }
         Ok(out_dir.to_path_buf())
     }

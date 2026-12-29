@@ -27,8 +27,8 @@ waterwaves (67), shake (60), pulse (55), waterripple (44), foliagesway (36), opa
 | Image layers (scene) | Yes | Yes | Yes | Partial | Partial | Rendered in multiple real scene projects (batch). |
 | Solid/fullscreen/composite/util layers | Yes | Partial | Partial | Partial | No | Placeholder/composition handling in Rust renderer; no real offscreen composite/effect passes. |
 | Blend/opacity/transforms/rotation | Yes | Partial | Partial | Partial | No | Alpha + basic blend modes + 2D transform/rotation in Rust/wgpu; masks not implemented. |
-| Effect registry (metadata) | Yes | Yes | N/A | No | No | Top audit effects registered with status/notes; shader execution not implemented. |
-| Effects/shaders (FBO passes) | Yes | No | No | No | No | 118 pkg projects contain shaders/effects; registry only. |
+| Effect registry (metadata + exec split) | Yes | Yes | N/A | Partial | No | Registry metadata exists; separate executable pass path exists for opacity/tint/blur/blend. |
+| Effects/shaders (FBO passes) | Yes | Partial | Partial | Partial | No | Opacity/Tint/Blur(5x5 box)/Blend passes execute as real WGSL render-target passes on real projects; params/WE semantics incomplete; no visual validation against original. |
 | Particles | Yes | No | No | No | No | 113 pkg projects contain particles. |
 | Animation/timelines/bindings | Yes | No | No | No | No | Not implemented. |
 | Audio playback/reactive | Yes | No | No | No | No | Audio assets common (80 pkgs). |

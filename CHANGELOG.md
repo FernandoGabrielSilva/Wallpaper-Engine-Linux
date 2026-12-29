@@ -12,6 +12,7 @@ The format is based on Keep a Changelog, and versions follow Semantic Versioning
 - Architecture/compatibility/roadmap docs updated with real audit numbers (250 local projects).
 - Typed Rust scene graph (`Scene/SceneObject/EffectRef`) preserving unknown fields, plus `EffectRegistry` metadata for top detected effects.
 - Rust/wgpu universal composition pass (image/solid/fullscreen/composite placeholders, opacity, basic blend modes, 2D transform/rotation) with per-layer dumps and batch render on real Workshop scenes.
+- Render-target pass pipeline in Rust/wgpu (scene/layer ping-pong targets) + executable effect passes (opacity/tint/blur box/alpha-blend) with WGSL and execution logs; tested on real projects (Bunk, 3144072484).
 
 ### Added (in progress, feat/native-engine)
 - Native `lwe-engine` runtime scaffold (window/layer-shell args, control socket, image/video/web/scene-static rendering).
