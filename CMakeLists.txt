@@ -108,7 +108,7 @@ add_library(lwe_engine_core STATIC
 )
 target_sources(lwe_engine_core PRIVATE ${_lwe_qsb_outputs})
 target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network)
+target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::DBus)
 
 add_executable(lwe_pkg_tests tests/engine/PkgArchiveTests.cpp)
 target_include_directories(lwe_pkg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -143,7 +143,7 @@ add_test(NAME shader_resources COMMAND lwe_shader_tests)
 
 add_executable(lwe_audio_mpris_tests tests/engine/AudioMprisTests.cpp)
 target_include_directories(lwe_audio_mpris_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_audio_mpris_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
+target_link_libraries(lwe_audio_mpris_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml Qt6::DBus)
 add_test(NAME audio_mpris COMMAND lwe_audio_mpris_tests)
 
 add_executable(lwe_control_server_tests tests/engine/EngineControlServerTests.cpp)

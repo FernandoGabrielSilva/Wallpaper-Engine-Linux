@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QStringList>
 #include <QVariantMap>
 
 namespace lwe {
@@ -9,6 +10,7 @@ struct MprisMetadata {
     QString artist;
     QString album;
     QString playbackStatus;
+    QString playerService;
 };
 
 class MprisMonitor : public QObject {
@@ -24,8 +26,19 @@ public:
 signals:
     void changed(const lwe::MprisMetadata& meta);
 
+private slots:
+    void refreshPlayers();
+    void handlePropertiesChanged(const QString& interface, const QVariantMap& changed, const QStringList& invalidated);
+    void handleNameOwnerChanged(const QString& name, const QString& oldOwner, const QString& newOwner);
+
 private:
+    void connectToPlayer(const QString& service);
+    void disconnectPlayers();
+    void updateFromPlayer(const QString& service);
+
     MprisMetadata m_current;
+    QStringList m_players;
+    QString m_activePlayer;
     bool m_running = false;
 };
 
