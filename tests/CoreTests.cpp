@@ -1109,6 +1109,100 @@ private slots:
         if (oldPsRoot.isEmpty()) qunsetenv("LWE_POWER_SUPPLY_ROOT"); else qputenv("LWE_POWER_SUPPLY_ROOT", oldPsRoot);
         qunsetenv("LWE_CONFIG_FILE");
     }
+
+    void daemonIdleAndLockPause() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.idlePauseSeconds = 60;
+        cfg.pauseOnLock = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_COMPARE(daemon.activeCount(), 1);
+
+        daemon.setLogindHintsForTests([]() { return true; }, []() { return false; });
+        daemon.refreshPowerState();
+        QVERIFY(daemon.isOutputPaused(""));
+
+        daemon.setLogindHintsForTests([]() { return false; }, []() { return true; });
+        daemon.refreshPowerState();
+        QVERIFY(daemon.isOutputPaused(""));
+
+        daemon.setLogindHintsForTests([]() { return false; }, []() { return false; });
+        daemon.refreshPowerState();
+        QVERIFY(!daemon.isOutputPaused(""));
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonAutomuteDoesNotChangeUserMuted() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("runtime/linux-wallpaperengine/window.sock")));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client, &received]() {
+                received += client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = fakeEngine;
+        cfg.muted = false;
+        cfg.volume = 80;
+        cfg.automuteOthers = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        QTRY_COMPARE(daemon.activeCount(), 1);
+        daemon.setSinkInputsReaderForTests([]() {
+            return QVector<QVariantMap>{
+                QVariantMap{{"properties", QVariantMap{{"application.process.id", "99999"}}}, {"corked", false}}
+            };
+        });
+        daemon.refreshPowerState();
+        QTRY_VERIFY(received.contains("\"cmd\":\"volume\""));
+        QVERIFY(!daemon.config().muted); // user setting unchanged
+        QCOMPARE(daemon.config().volume, 80);
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
 };
 
 QTEST_MAIN(CoreTests)

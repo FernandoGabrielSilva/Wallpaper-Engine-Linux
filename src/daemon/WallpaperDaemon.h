@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <map>
+#include <functional>
 #include <memory>
 
 namespace lwe {
@@ -64,6 +65,8 @@ public:
     // Re-evaluates the battery pause policy; returns the effective battery-pause state.
     Q_INVOKABLE bool refreshPowerState();
     Q_INVOKABLE bool refreshFullscreenState() const;
+    void setLogindHintsForTests(std::function<bool()> idleHint, std::function<bool()> lockedHint);
+    void setSinkInputsReaderForTests(std::function<QVector<QVariantMap>()> reader);
     Q_INVOKABLE QVariantMap activeWallpapers() const;
     Q_INVOKABLE bool startPlaylist(const QString& name, const QString& output = QString());
     Q_INVOKABLE bool stopPlaylist();
@@ -107,6 +110,7 @@ private:
     bool fullscreenAppAllowed(const QString& windowClass) const;
     void refreshSlotPause(MonitorSlot* slot);
     void refreshAllSlotPauses();
+    void refreshPolicyState();
     void handleMonitorTopologyChange();
     void onEngineStopped(const QString& output, int exitCode);
 
@@ -121,10 +125,16 @@ private:
     QString m_status;
     bool m_paused = false; // manual pause (UI), applies to every output
     bool m_batteryPaused = false; // resource policy: paused while on battery
+    bool m_idlePaused = false;
+    bool m_lockedPaused = false;
+    bool m_automuteApplied = false;
     QString m_activeWindowClass; // last known active window class (Hyprland)
     bool m_fullscreenGlobal = false; // fullscreen detected, monitor unknown: pause all
     QSet<QString> m_fullscreenPausedOutputs; // outputs paused by a fullscreen window on them
     QMap<int, QString> m_monitorIds; // Hyprland monitor id -> output name
+    std::function<bool()> m_idleHintReader;
+    std::function<bool()> m_lockedHintReader;
+    std::function<QVector<QVariantMap>()> m_sinkInputsReader;
 };
 
 } // namespace lwe
