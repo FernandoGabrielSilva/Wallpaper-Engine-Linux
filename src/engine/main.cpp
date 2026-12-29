@@ -352,6 +352,17 @@ int main(int argc, char* argv[]) {
                     QMetaObject::invokeMethod(roots.first(), "applyEffects", Q_ARG(QVariant, fx));
                 }
                 *reply = okReply();
+            } else if (name == "screenshot") {
+                const QString outPath = cmd.value("path").toString();
+                bool okShot = false;
+                const auto roots = engine.rootObjects();
+                if (!roots.isEmpty() && !outPath.isEmpty()) {
+                    if (auto* w = qobject_cast<QQuickWindow*>(roots.first())) {
+                        QDir().mkpath(QFileInfo(outPath).absolutePath());
+                        okShot = w->grabWindow().save(outPath);
+                    }
+                }
+                *reply = okShot ? okReply({{"path", outPath}}) : errReply("screenshot failed");
             } else if (cmd.contains("path") || name == "switch") {
                 const QString newPath = cmd.value("path").toString();
                 if (!newPath.isEmpty()) {
@@ -373,7 +384,7 @@ int main(int argc, char* argv[]) {
                     engine.rootContext()->setContextProperty("engineType", state.type);
                     if (state.type == "scene") {
                         double sw = 1920.0, sh = 1080.0;
-                        const QVariantList layers = buildSceneLayers(state.source, sw, sh);
+                        const QVariantList layers = buildSceneLayers(state.source, sw, sh, disabledObjects);
                         engine.rootContext()->setContextProperty("sceneLayers", layers);
                         engine.rootContext()->setContextProperty("sceneWidth", sw);
                         engine.rootContext()->setContextProperty("sceneHeight", sh);
@@ -383,6 +394,11 @@ int main(int argc, char* argv[]) {
                 }
                 if (cmd.contains("muted")) { state.muted = cmd.value("muted").toBool(); engine.rootContext()->setContextProperty("engineMuted", state.muted); }
                 if (cmd.contains("volume")) { state.volume = cmd.value("volume").toDouble(1.0); engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume); }
+                if (cmd.contains("properties")) {
+                    const QString props = QString::fromUtf8(QJsonDocument(cmd.value("properties").toObject()).toJson(QJsonDocument::Compact));
+                    const auto roots = engine.rootObjects();
+                    if (!roots.isEmpty()) QMetaObject::invokeMethod(roots.first(), "applyProperties", Q_ARG(QVariant, props));
+                }
                 *reply = okReply();
             }
         });
