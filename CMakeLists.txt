@@ -25,6 +25,7 @@ add_library(lwe_core STATIC
     src/backend/ControlClient.cpp
     src/backend/EngineBackend.cpp
     src/backend/WallpaperProcess.cpp
+    src/daemon/PauseRules.cpp
     src/daemon/WallpaperDaemon.cpp
     src/app/WallpaperModel.cpp
     src/app/PropertyModel.cpp

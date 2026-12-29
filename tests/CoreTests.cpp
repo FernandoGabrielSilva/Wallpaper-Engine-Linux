@@ -6,6 +6,7 @@
 #include "core/PowerSupply.h"
 #include "core/WallpaperProperties.h"
 #include "core/WallpaperResolver.h"
+#include "daemon/PauseRules.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
 #include <QJsonDocument>
@@ -749,6 +750,47 @@ private slots:
 
         const lwe::ResolvedWallpaper missing = lwe::WallpaperResolver::resolve(dir.filePath("nope"));
         QVERIFY(!missing.valid);
+    }
+
+    void pauseRulesFullscreenModes() {
+        const QByteArray json = R"([
+            {"class":"firefox","initialClass":"firefox","mapped":true,"hidden":false,"monitor":0,"workspace":{"type":"0"},"fullscreen":2,"fullscreenClient":2},
+            {"class":"mpv","initialClass":"mpv","mapped":true,"hidden":false,"monitor":1,"workspace":{"type":"0"},"fullscreen":1,"fullscreenClient":1}
+        ])";
+        const auto clients = lwe::PauseRules::parseHyprClients(json);
+        QCOMPARE(clients.size(), 2);
+        QMap<int, QString> names; names.insert(0, "DP-1"); names.insert(1, "HDMI-A-1");
+
+        // fullscreenMode 2: only real fullscreen
+        auto paused2 = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 2, false, {});
+        QVERIFY(paused2.contains("DP-1"));
+        QVERIFY(!paused2.contains("HDMI-A-1"));
+
+        // fullscreenMode 1: maximized/fullscreen counts
+        auto paused1 = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 1, false, {});
+        QVERIFY(paused1.contains("DP-1"));
+        QVERIFY(paused1.contains("HDMI-A-1"));
+
+        // class filter
+        auto filtered = lwe::PauseRules::fullscreenPausedOutputs(clients, names, 2, false, {"mpv"});
+        QVERIFY(!filtered.contains("DP-1"));
+        QVERIFY(!filtered.contains("HDMI-A-1")); // mpv is not real fullscreen
+
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, false, 15), 60);
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, true, 15), 15);
+        QCOMPARE(lwe::PauseRules::effectiveFps(60, true, 0), 60);
+    }
+
+    void pauseRulesAutomute() {
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers({}, 1234, true));
+        QVector<QVariantMap> inputs;
+        inputs.push_back(QVariantMap{{"properties", QVariantMap{{"application.process.id", "1234"}}}, {"corked", false}});
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true)); // only own
+        inputs.push_back(QVariantMap{{"properties", QVariantMap{{"application.process.id", "9999"}}}, {"corked", false}});
+        QVERIFY(lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true));
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, false));
+        inputs.last().insert("corked", true);
+        QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true));
     }
 };
 
