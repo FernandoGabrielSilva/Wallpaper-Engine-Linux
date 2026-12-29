@@ -77,9 +77,10 @@ add_library(lwe_engine_core STATIC
     src/engine/SceneDocument.cpp
     src/engine/scene/SceneLoader.cpp
     src/engine/scene/SceneScript.cpp
+    src/engine/web/WebLocalServer.cpp
 )
 target_include_directories(lwe_engine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml)
+target_link_libraries(lwe_engine_core PUBLIC lwe_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network)
 
 add_executable(lwe_pkg_tests tests/engine/PkgArchiveTests.cpp)
 target_include_directories(lwe_pkg_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -100,6 +101,11 @@ add_executable(lwe_scene_script_tests tests/engine/SceneScriptTests.cpp)
 target_include_directories(lwe_scene_script_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_scene_script_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME scene_script COMMAND lwe_scene_script_tests)
+
+add_executable(lwe_web_server_tests tests/engine/WebLocalServerTests.cpp)
+target_include_directories(lwe_web_server_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_web_server_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Network)
+add_test(NAME web_server COMMAND lwe_web_server_tests)
 
 # --- Native engine (lwe-engine) ---
 find_package(Qt6 COMPONENTS Multimedia QUIET)
