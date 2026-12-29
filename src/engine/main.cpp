@@ -83,7 +83,7 @@ static QString ensureTexPng(const QString& texPath) {
     return out;
 }
 
-static QVariantList buildSceneLayers(const QString& source, double& sceneW, double& sceneH) {
+static QVariantList buildSceneLayers(const QString& source, double& sceneW, double& sceneH, const QStringList& disabledObjects = {}) {
     QVariantList out;
     QString sceneJson;
     const QFileInfo info(source);
@@ -112,6 +112,9 @@ static QVariantList buildSceneLayers(const QString& source, double& sceneW, doub
     sceneW = doc.sceneWidth();
     sceneH = doc.sceneHeight();
     for (const auto& layer : doc.layers()) {
+        bool disabled = false;
+        for (const QString& d : disabledObjects) if (d.trimmed().compare(layer.name.trimmed(), Qt::CaseInsensitive) == 0) { disabled = true; break; }
+        if (disabled) continue;
         QString img = layer.imageFile;
         if (img.endsWith(".tex", Qt::CaseInsensitive)) {
             const QString png = ensureTexPng(img);
@@ -213,11 +216,12 @@ int main(int argc, char* argv[]) {
     lwe::Logger::setLevel(lwe::LogLevel::Info);
     lwe::Logger::info("lwe-engine", "source=" + state.source + " type=" + state.type);
 
+    const QStringList disabledObjects = parser.values(disableOpt);
     double sceneW = 1920.0;
     double sceneH = 1080.0;
     QVariantList sceneLayers;
     if (state.type == "scene") {
-        sceneLayers = buildSceneLayers(state.source, sceneW, sceneH);
+        sceneLayers = buildSceneLayers(state.source, sceneW, sceneH, disabledObjects);
         lwe::Logger::info("lwe-engine", "scene layers loaded: " + QString::number(sceneLayers.size()));
     }
 
@@ -231,6 +235,7 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("sceneLayers", sceneLayers);
     engine.rootContext()->setContextProperty("sceneWidth", sceneW);
     engine.rootContext()->setContextProperty("sceneHeight", sceneH);
+    engine.rootContext()->setContextProperty("engineEffectsJson", parser.value(effectsOpt));
 
     engine.loadFromModule(QStringLiteral("LweEngine"), QStringLiteral("EngineRoot"));
     if (engine.rootObjects().isEmpty()) {
