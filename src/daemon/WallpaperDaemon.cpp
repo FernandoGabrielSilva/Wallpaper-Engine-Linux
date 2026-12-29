@@ -1,7 +1,11 @@
 #include "daemon/WallpaperDaemon.h"
+#include "core/AutostartManager.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
+#include "core/PlaylistScheduler.h"
+#include "core/WallpaperResolver.h"
 #include "steam/SteamLibraryScanner.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -51,6 +55,17 @@ int WallpaperDaemon::activeCount() const {
 
 void WallpaperDaemon::notifyActiveCount() {
     emit activeCountChanged(activeCount());
+    emit activeWallpapersChanged();
+}
+
+QVariantMap WallpaperDaemon::activeWallpapers() const {
+    QVariantMap out;
+    for (const auto& [output, slot] : m_slots) {
+        if (slot->process && slot->process->isActive() && !slot->currentWallpaper.isEmpty()) {
+            out.insert(output.isEmpty() ? QStringLiteral("window") : output, slot->currentWallpaper);
+        }
+    }
+    return out;
 }
 
 MonitorSlot* WallpaperDaemon::slotFor(const QString& output) {
@@ -110,10 +125,9 @@ QStringList WallpaperDaemon::detectMonitors() {
 
 bool WallpaperDaemon::loadProperties(const QString& wallpaperPath) {
     m_currentPropertiesWallpaper = wallpaperPath;
-    const QDir dir(wallpaperPath);
-    const QString projectFile = dir.filePath("project.json");
+    const QString projectFile = WallpaperResolver::projectJsonFor(wallpaperPath);
     WallpaperProperties props;
-    if (!QFileInfo::exists(projectFile) || !props.loadProject(projectFile)) {
+    if (projectFile.isEmpty() || !props.loadProject(projectFile)) {
         m_propertyModel.setDefinitions({}, {});
         return false;
     }
@@ -164,6 +178,8 @@ QVariantMap WallpaperDaemon::currentProperties() const {
 QVariantMap WallpaperDaemon::settings() const {
     QVariantMap s;
     s["engineBinary"] = m_config.engineBinary;
+    s["nativeEngineBinary"] = m_config.nativeEngineBinary;
+    s["renderEngine"] = m_config.renderEngine;
     s["assetsDir"] = m_config.assetsDir;
     s["workshopRoots"] = m_config.workshopRoots.join('\n');
     s["scalingMode"] = m_config.scalingMode;
@@ -173,12 +189,29 @@ QVariantMap WallpaperDaemon::settings() const {
     s["noAudioProcessing"] = m_config.noAudioProcessing;
     s["pauseOnFullscreen"] = m_config.pauseOnFullscreen;
     s["pauseOnFullscreenApps"] = m_config.pauseOnFullscreenApps.join('\n');
+    s["pauseOnMaximized"] = m_config.pauseOnMaximized;
+    s["fullscreenMode"] = m_config.fullscreenMode;
     s["pauseOnBattery"] = m_config.pauseOnBattery;
+    s["fpsOnBattery"] = m_config.fpsOnBattery;
+    s["idlePauseSeconds"] = m_config.idlePauseSeconds;
+    s["pauseOnLock"] = m_config.pauseOnLock;
     s["restoreOnHotplug"] = m_config.restoreOnHotplug;
     s["autoRestartEngine"] = m_config.autoRestartEngine;
+    s["audioDevice"] = m_config.audioDevice;
+    s["automuteOthers"] = m_config.automuteOthers;
+    s["audioSensitivity"] = m_config.audioSensitivity;
+    s["showTrayIcon"] = m_config.showTrayIcon;
+    s["minimizeToTray"] = m_config.minimizeToTray;
+    s["closeToTray"] = m_config.closeToTray;
+    s["startWithSystem"] = m_config.startWithSystem;
+    s["startInBackground"] = m_config.startInBackground;
+    s["restoreOnStartup"] = m_config.restoreOnStartup;
     s["transition"] = m_config.transition;
     s["transitionDurationMs"] = m_config.transitionDurationMs;
     s["transitionMode"] = m_config.transitionMode;
+    s["pageSize"] = m_config.pageSize;
+    s["activePlaylist"] = m_config.activePlaylist;
+    s["playlistRunning"] = m_config.playlistRunning;
     return s;
 }
 
@@ -241,6 +274,32 @@ bool WallpaperDaemon::updateSettings(const QVariantMap& patch) {
     if (patch.contains("transitionMode")) {
         const QString v = patch.value("transitionMode").toString();
         if (v == "freeze" || v == "continue") m_config.transitionMode = v;
+    }
+    if (patch.contains("renderEngine")) {
+        const QString v = patch.value("renderEngine").toString().trimmed();
+        if (v == "native" || v == "external") m_config.renderEngine = v;
+    }
+    if (patch.contains("nativeEngineBinary")) m_config.nativeEngineBinary = patch.value("nativeEngineBinary").toString().trimmed();
+    if (patch.contains("pauseOnMaximized")) m_config.pauseOnMaximized = patch.value("pauseOnMaximized").toBool();
+    if (patch.contains("fullscreenMode")) m_config.fullscreenMode = qBound(1, patch.value("fullscreenMode").toInt(), 2);
+    if (patch.contains("fpsOnBattery")) m_config.fpsOnBattery = qBound(0, patch.value("fpsOnBattery").toInt(), 240);
+    if (patch.contains("idlePauseSeconds")) m_config.idlePauseSeconds = qBound(0, patch.value("idlePauseSeconds").toInt(), 86400);
+    if (patch.contains("pauseOnLock")) m_config.pauseOnLock = patch.value("pauseOnLock").toBool();
+    if (patch.contains("audioDevice")) m_config.audioDevice = patch.value("audioDevice").toString().trimmed();
+    if (patch.contains("automuteOthers")) m_config.automuteOthers = patch.value("automuteOthers").toBool();
+    if (patch.contains("audioSensitivity")) m_config.audioSensitivity = qBound(0.0f, patch.value("audioSensitivity").toFloat(), 4.0f);
+    if (patch.contains("showTrayIcon")) m_config.showTrayIcon = patch.value("showTrayIcon").toBool();
+    if (patch.contains("minimizeToTray")) m_config.minimizeToTray = patch.value("minimizeToTray").toBool();
+    if (patch.contains("closeToTray")) m_config.closeToTray = patch.value("closeToTray").toBool();
+    if (patch.contains("startInBackground")) m_config.startInBackground = patch.value("startInBackground").toBool();
+    if (patch.contains("restoreOnStartup")) m_config.restoreOnStartup = patch.value("restoreOnStartup").toBool();
+    if (patch.contains("pageSize")) m_config.pageSize = qBound(1, patch.value("pageSize").toInt(), 500);
+    if (patch.contains("startWithSystem")) {
+        m_config.startWithSystem = patch.value("startWithSystem").toBool();
+        AutostartManager::setEnabled(m_config.startWithSystem, m_config.startInBackground,
+                                     QCoreApplication::applicationFilePath());
+    } else if (patch.contains("startInBackground") && m_config.startWithSystem) {
+        AutostartManager::setEnabled(true, m_config.startInBackground, QCoreApplication::applicationFilePath());
     }
 
     for (auto& [_, slot] : m_slots) {
@@ -439,8 +498,16 @@ LaunchOptions WallpaperDaemon::makeLaunchOptions(const QString& wallpaperPath, c
         if (mc.fps > 0) opt.fps = mc.fps;
         opt.volume = mc.volume;
         opt.muted = mc.muted;
+        if (!mc.audioDevice.isEmpty()) opt.audioDevice = mc.audioDevice;
     }
-    opt.properties = currentProperties();
+    if (opt.audioDevice.isEmpty()) opt.audioDevice = m_config.audioDevice;
+
+    QVariantMap props;
+    const QMap<QString, QString> defaults = WallpaperResolver::propertyDefaultsFor(wallpaperPath);
+    for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it) props.insert(it.key(), it.value());
+    const QVariantMap overrides = m_config.wallpaperProperties.value(wallpaperPath);
+    for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it) props.insert(it.key(), it.value());
+    opt.properties = props;
     return opt;
 }
 
@@ -571,4 +638,50 @@ void WallpaperDaemon::reloadConfig() {
 
 QString WallpaperDaemon::engineBinary() const { return m_config.engineBinary; }
 
+
+QVariantList WallpaperDaemon::playlists() const {
+    return m_config.playlists;
+}
+
+bool WallpaperDaemon::startPlaylist(const QString& name, const QString& output) {
+    for (const QVariant& v : m_config.playlists) {
+        const QVariantMap m = v.toMap();
+        if (m.value("name").toString() != name) continue;
+        const PlaylistEntry entry = PlaylistEntry::fromVariant(m);
+        if (!entry.isValid()) return false;
+        m_config.activePlaylist = name;
+        m_config.playlistRunning = true;
+        saveConfig();
+        QString first = entry.items.isEmpty() ? PlaylistScheduler::currentAt(entry, QTime::currentTime()) : entry.items.first();
+        if (first.isEmpty()) return false;
+        bool ok = false;
+        if (output == "all") ok = applyToAll(first);
+        else ok = applyWallpaper(first, output);
+        emit settingsChanged();
+        return ok;
+    }
+    return false;
+}
+
+bool WallpaperDaemon::stopPlaylist() {
+    m_config.playlistRunning = false;
+    saveConfig();
+    emit settingsChanged();
+    return true;
+}
+
+bool WallpaperDaemon::nextPlaylistItem() {
+    if (m_config.activePlaylist.isEmpty()) return false;
+    for (const QVariant& v : m_config.playlists) {
+        const QVariantMap m = v.toMap();
+        if (m.value("name").toString() != m_config.activePlaylist) continue;
+        const PlaylistEntry entry = PlaylistEntry::fromVariant(m);
+        if (entry.items.isEmpty()) return false;
+        const QString current = m_config.defaultWallpaper;
+        const QString next = PlaylistScheduler::nextInInterval(entry, current);
+        if (next.isEmpty()) return false;
+        return applyToAll(next);
+    }
+    return false;
+}
 } // namespace lwe

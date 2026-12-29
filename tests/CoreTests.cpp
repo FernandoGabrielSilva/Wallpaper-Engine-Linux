@@ -914,6 +914,131 @@ private slots:
         model.setSearchText("Title 01");
         QCOMPARE(model.data(model.index(0, 0), lwe::WallpaperModel::ActiveOutputsRole).toString(), QString("HDMI-A-1"));
     }
+
+    void daemonMakeLaunchOptionsUsesWallpaperDefaults() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        QLocalServer server;
+        const QString socketPath = dir.filePath("runtime/linux-wallpaperengine/window.sock");
+        QVERIFY(server.listen(socketPath));
+        QByteArray received;
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client, &received]() {
+                received += client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        const QString wpA = dir.filePath("wpA");
+        QVERIFY(QDir().mkpath(wpA));
+        QFile pjA(wpA + "/project.json");
+        QVERIFY(pjA.open(QIODevice::WriteOnly));
+        pjA.write(R"({"title":"A","type":"scene","file":"scene.json","general":{"properties":{"speed":{"type":"slider","value":1}}}})");
+        pjA.close();
+        QFile scA(wpA + "/scene.json"); QVERIFY(scA.open(QIODevice::WriteOnly)); scA.write("{}"); scA.close();
+
+        const QString wpB = dir.filePath("wpB");
+        QVERIFY(QDir().mkpath(wpB));
+        QFile pjB(wpB + "/project.json");
+        QVERIFY(pjB.open(QIODevice::WriteOnly));
+        pjB.write(R"({"title":"B","type":"scene","file":"scene.json","general":{"properties":{"speed":{"type":"slider","value":9}}}})");
+        pjB.close();
+        QFile scB(wpB + "/scene.json"); QVERIFY(scB.open(QIODevice::WriteOnly)); scB.write("{}"); scB.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = "/bin/true";
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.loadProperties(wpA));
+        QVERIFY(daemon.setProperty("speed", "1")); // current UI is on A
+        QVERIFY(daemon.applyWallpaper(wpB, ""));
+        QTRY_VERIFY(!received.isEmpty());
+        const QJsonObject o = QJsonDocument::fromJson(received).object();
+        QCOMPARE(o.value("properties").toObject().value("speed").toString(), QString("9"));
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonSettingsRoundTripNewFields() {
+        QTemporaryDir dir;
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.updateSettings({
+            {"renderEngine", "external"},
+            {"showTrayIcon", false},
+            {"pauseOnMaximized", true},
+            {"fullscreenMode", 2},
+            {"fpsOnBattery", 24},
+            {"idlePauseSeconds", 120},
+            {"pauseOnLock", true},
+            {"audioDevice", "pulse"},
+            {"automuteOthers", true},
+            {"audioSensitivity", 0.5},
+            {"pageSize", 48},
+            {"startInBackground", false}
+        }));
+        const QVariantMap s = daemon.settings();
+        QCOMPARE(s.value("renderEngine").toString(), QString("external"));
+        QCOMPARE(s.value("showTrayIcon").toBool(), false);
+        QCOMPARE(s.value("pauseOnMaximized").toBool(), true);
+        QCOMPARE(s.value("fullscreenMode").toInt(), 2);
+        QCOMPARE(s.value("fpsOnBattery").toInt(), 24);
+        QCOMPARE(s.value("idlePauseSeconds").toInt(), 120);
+        QCOMPARE(s.value("pauseOnLock").toBool(), true);
+        QCOMPARE(s.value("audioDevice").toString(), QString("pulse"));
+        QCOMPARE(s.value("automuteOthers").toBool(), true);
+        QCOMPARE(s.value("audioSensitivity").toFloat(), 0.5f);
+        QCOMPARE(s.value("pageSize").toInt(), 48);
+        QCOMPARE(s.value("startInBackground").toBool(), false);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
+    void daemonActiveWallpapersMap() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("runtime/linux-wallpaperengine/window.sock")));
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [client]() {
+                client->readAll();
+                client->write("{\"ok\":true}\n");
+                client->flush();
+                client->disconnectFromServer();
+            });
+        });
+
+        QFile wp(dir.filePath("wallpaper")); QVERIFY(wp.open(QIODevice::WriteOnly)); wp.write("{}"); wp.close();
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.renderEngine = "external";
+        cfg.engineBinary = "/bin/true";
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        const QVariantMap active = daemon.activeWallpapers();
+        QCOMPARE(active.value("window").toString(), wp.fileName());
+
+        server.close();
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
 };
 
 QTEST_MAIN(CoreTests)
