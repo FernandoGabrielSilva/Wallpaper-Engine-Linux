@@ -19,9 +19,22 @@ Window {
     property real fxContrast: 1.0
     property real fxSaturation: 1.0
 
+    property real mouseNormX: 0.5
+    property real mouseNormY: 0.5
+
     Rectangle {
         anchors.fill: parent
         color: "black"
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            onPositionChanged: (mouse) => {
+                root.mouseNormX = width > 0 ? mouse.x / width : 0.5
+                root.mouseNormY = height > 0 ? mouse.y / height : 0.5
+            }
+        }
 
         Image {
             id: img
@@ -78,16 +91,20 @@ Window {
             Repeater {
                 model: sceneLayers
                 delegate: Image {
-                    x: modelData.x
-                    y: modelData.y
-                    width: modelData.width
-                    height: modelData.height
-                    visible: modelData.visible
-                    opacity: modelData.opacity
-                    source: modelData.image
+                    x: modelData.x || 0
+                    y: modelData.y || 0
+                    width: modelData.width || 0
+                    height: modelData.height || 0
+                    visible: modelData.visible !== false
+                    opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
+                    rotation: modelData.rotation || 0
+                    scale: modelData.scale !== undefined ? modelData.scale : 1.0
+                    source: modelData.image || ""
                     fillMode: Image.Stretch
                     asynchronous: true
                     cache: true
+                    smooth: true
+                    mipmap: true
                 }
             }
         }
