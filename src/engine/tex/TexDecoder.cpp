@@ -112,12 +112,12 @@ TexDecodeResult TexDecoder::decode(const QByteArray& data, int imageIndex) {
     if (data.mid(pos,4) == "TEXI") {
         cstr(data,pos); // TEXI0001
         bool ok=false;
-        (void)u32(data,pos,&ok); pos+=4;
+        (void)u32(data,pos,&ok); pos+=4; // unk/pad
         (void)u32(data,pos,&ok); pos+=4; // flags
         width = int(u32(data,pos,&ok)); pos+=4;
         height = int(u32(data,pos,&ok)); pos+=4;
-        (void)u32(data,pos,&ok); pos+=4;
-        (void)u32(data,pos,&ok); pos+=4;
+        (void)u32(data,pos,&ok); pos+=4; // image width
+        (void)u32(data,pos,&ok); pos+=4; // image height
         texFormat = u32(data,pos,&ok); pos+=4;
         if(!ok || width<=0 || height<=0 || width>32768 || height>32768){ res.error="invalid TEX dimensions"; return res; }
     }
@@ -131,21 +131,44 @@ TexDecodeResult TexDecoder::decode(const QByteArray& data, int imageIndex) {
     const int texbPos = data.indexOf("TEXB", pos);
     if (texbPos < 0) { res.error = "TEXB container not found"; return res; }
     pos = texbPos;
-    cstr(data,pos); // TEXB000x
+    const QByteArray texbMagic = cstr(data,pos); // TEXB000x
     bool ok=false;
-    const quint32 imageCount = u32(data,pos,&ok); pos+=4;
-    (void)u32(data,pos,&ok); pos+=4; // unk
-    (void)u32(data,pos,&ok); pos+=4; // unk
-    const quint32 mipCount = u32(data,pos,&ok); pos+=4;
+    quint32 imageCount = 0, mipCount = 1, mipW=0, mipH=0, isCompressed=0, decompSize=0, compSize=0;
+    auto parseLegacy = [&](int p0) -> bool {
+        int p = p0; bool lok=false;
+        quint32 ic=u32(data,p,&lok); p+=4; (void)u32(data,p,&lok); p+=4; (void)u32(data,p,&lok); p+=4; quint32 mc=u32(data,p,&lok); p+=4;
+        if(!lok || mc==0 || mc>64 || ic==0 || ic>4096) return false;
+        quint32 w=u32(data,p,&lok); p+=4; quint32 h=u32(data,p,&lok); p+=4; quint32 c=u32(data,p,&lok); p+=4; quint32 d=u32(data,p,&lok); p+=4; quint32 cs=u32(data,p,&lok); p+=4;
+        if(!lok || w==0 || h==0 || w>32768 || h>32768) return false;
+        if(p + int(cs) > data.size()) return false;
+        imageCount=ic; mipCount=mc; mipW=w; mipH=h; isCompressed=c; decompSize=d; compSize=cs; pos=p-20; ok=true; return true;
+    };
+    auto parseV3 = [&](int p0) -> bool {
+        int p = p0; bool lok=false;
+        quint32 ic=u32(data,p,&lok); p+=4; (void)u32(data,p,&lok); p+=4; quint32 mc=u32(data,p,&lok); p+=4;
+        quint32 w=u32(data,p,&lok); p+=4; quint32 h=u32(data,p,&lok); p+=4; quint32 c=u32(data,p,&lok); p+=4; quint32 d=u32(data,p,&lok); p+=4; quint32 cs=u32(data,p,&lok); p+=4;
+        if(!lok || mc==0 || mc>64 || ic==0 || ic>4096) return false;
+        if(w==0 || h==0 || w>32768 || h>32768) return false;
+        if(p + int(cs) > data.size()) return false;
+        imageCount=ic; mipCount=mc; mipW=w; mipH=h; isCompressed=c; decompSize=d; compSize=cs; pos=p-20; ok=true; return true;
+    };
+
+    const int texbPayloadPos = pos;
+    bool parsed = false;
+    if (texbMagic == "TEXB0003") {
+        parsed = parseV3(texbPayloadPos) || parseLegacy(texbPayloadPos);
+    } else {
+        parsed = parseLegacy(texbPayloadPos) || parseV3(texbPayloadPos);
+    }
+    if (!parsed) { res.error="unsupported TEXB layout"; return res; }
+    // pos currently points at mipW; read mip header values into locals
+    mipW = u32(data,pos,&ok); pos+=4;
+    mipH = u32(data,pos,&ok); pos+=4;
+    isCompressed = u32(data,pos,&ok); pos+=4;
+    decompSize = u32(data,pos,&ok); pos+=4;
+    compSize = u32(data,pos,&ok); pos+=4;
     if(!ok || mipCount==0 || mipCount>64 || imageCount>4096){ res.error="unsupported TEXB layout"; return res; }
     if(imageIndex < 0 || quint32(imageIndex) >= imageCount) { /* default to 0 */ }
-
-    // Read first image's first mip.
-    const quint32 mipW = u32(data,pos,&ok); pos+=4;
-    const quint32 mipH = u32(data,pos,&ok); pos+=4;
-    const quint32 isCompressed = u32(data,pos,&ok); pos+=4;
-    const quint32 decompSize = u32(data,pos,&ok); pos+=4;
-    const quint32 compSize = u32(data,pos,&ok); pos+=4;
     if(!ok){ res.error="truncated TEXB mip header"; return res; }
     if(mipW==0||mipH==0||mipW>32768||mipH>32768){ res.error="invalid mip dimensions"; return res; }
     if(decompSize > 512u*1024u*1024u){ res.error="tex mip too large"; return res; }

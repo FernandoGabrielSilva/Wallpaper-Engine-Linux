@@ -3,3 +3,6 @@
 /.xmake/
 CMakeLists.txt.user
 *.AppImage
+
+# Rust
+/target/

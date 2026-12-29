@@ -1,77 +1,60 @@
-# Compatibility Matrix
+# Compatibility Matrix (honest)
 
-Status legend: `done` (implemented + automated test), `partial` (works for common cases / limited), `planned`, `blocked` (external dependency / unsafe), `n/a`.
+> Evidence basis: Rust `lwe-cli diagnose` on local Steam Workshop library
+> `/home/nandex/.local/share/Steam/steamapps/workshop/content/431960` (250 projects).
+> "Detected/Parsed" != "Rendered correctly".
 
-This matrix is factual. Do not mark `done` without tests or a reproducible manual validation note.
+## Library audit (real)
+- Total projects: **250**
+- Types: **scene 168**, **video 72**, **web 2**, **unknown 8** (preset/dependency-only entries without main file)
+- Scene projects with root `scene.pkg`: **147**
+- Resource presence inside sampled/diagnosed pkgs: material/model/scene.json/tex (147), shaders/effects (118), particles (113), audio (80)
+- Common main-file mismatch: **147** scene projects declare `scene.json` but actual content is inside `scene.pkg` (handled by resolver).
 
-## Runtime / integration
+## Top detected effects (pkg projects)
+waterwaves (67), shake (60), pulse (55), waterripple (44), foliagesway (36), opacity (36), Simple_Audio_Bars (28), godrays (28), waterflow (25), blur (23), tint (23), shine (22), vhs (17), blend (16), blurprecise (16), iris (14), scroll (14), spin (12), filmgrain (11), blendgradient (10), perspective (10), tone_mapping (10), pulse_ (9), color_grading (8), colorkey (7) ...
 
-| Area | Status | Notes |
-|---|---|---|
-| External engine backend (AzPepoze `linux-wallpaperengine`) | partial | Default-compatible backend in code; handoff/properties/fps/volume/scaling supported. |
-| Native engine (`lwe-engine`) | planned | Spec exists (`docs/superpowers/specs/2026-12-29-native-engine-and-shell-design.md`); implementation not landed. |
-| Native Wayland layer-shell plugin (`lwe-layer-shell`) | planned | Prototype validated in `/tmp`; not integrated in repo build. |
-| Hyprland output detection/events | done | `hyprctl` parser + event handling covered by unit tests; real desktop validated on 2026-12-28. |
-| Sway/wlroots output detection (`swaymsg`/`wlr-randr`) | partial | Parsers unit-tested; no real non-Hyprland validation recorded. |
-| X11 output detection (`xrandr`) | partial | Parser unit-tested; no real X11 session validation recorded. |
-| Multi-monitor per-output wallpapers | partial | Daemon/model supports outputs; real validation on single-output Hyprland session. |
-| Hotplug/reconnect | partial | Logic/parsers present; physical hotplug not validated. |
-| System tray / single instance / XDG autostart | planned | Specified; not implemented. |
+## Matrix
 
-## Wallpaper formats
+| Capability | Detected | Parsed (Rust) | Loaded | Rendered | Visually validated | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| `project.json` (scene/video/web/unknown) | Yes | Yes | Yes | N/A | N/A | `lwe-core` loader + tests. |
+| PKG container (`PKGV*`) | Yes | Yes | Yes | N/A | N/A | Reads entries/materializes safely. Bunk = PKGV0022/93 entries. |
+| Source resolution (`scene.json` vs `scene.pkg`) | Yes | Yes | Yes | N/A | Yes (Bunk) | Handles common missing-main case. |
+| Scene JSON object graph (typed) | Yes | Partial | Partial | Partial | No | Rust typed `Scene/SceneObject/EffectRef` (serde, preserves unknown fields); not full animation/particle/property runtime. |
+| TEX decode (Rust) | Yes | Partial | Partial | Partial | Partial | TEXB0003/0004 + LZ4 + DXT1/DXT5/RGBA/RG8/R8 + embedded image. Not full format coverage. |
+| TEX decode (C++ current engine) | Yes | Partial | Partial | Partial | Partial | TEXB0003 fix applied; still incomplete overall. |
+| Image layers (scene) | Yes | Yes | Yes | Partial | Partial | Rendered in multiple real scene projects (batch). |
+| Solid/fullscreen/composite/util layers | Yes | Partial | Partial | Partial | No | Placeholder/composition handling in Rust renderer; no real offscreen composite/effect passes. |
+| Blend/opacity/transforms/rotation | Yes | Partial | Partial | Partial | No | Alpha + basic blend modes + 2D transform/rotation in Rust/wgpu; masks not implemented. |
+| Effect registry (metadata) | Yes | Yes | N/A | No | No | Top audit effects registered with status/notes; shader execution not implemented. |
+| Effects/shaders (FBO passes) | Yes | No | No | No | No | 118 pkg projects contain shaders/effects; registry only. |
+| Particles | Yes | No | No | No | No | 113 pkg projects contain particles. |
+| Animation/timelines/bindings | Yes | No | No | No | No | Not implemented. |
+| Audio playback/reactive | Yes | No | No | No | No | Audio assets common (80 pkgs). |
+| User properties | Yes | No | No | No | No | Not wired in Rust renderer. |
+| Video wallpapers | Yes | Partial (metadata/path) | C++ path only | C++ path only | No | Rust renderer has no video backend yet. |
+| Web wallpapers | Yes | Partial (metadata/path) | C++/external path only | C++/external path only | No | Needs isolated web runtime. |
+| Application wallpapers | Yes | No | No | No | No | Unsafe/unsupported; diagnose warns. |
+| Wayland/X11 apply | Yes (legacy) | N/A | C++ path | Partial | No | Not migrated to Rust. |
 
-| Format/type | Status | Notes |
-|---|---|---|
-| Video (`.mp4`) | partial | Via external engine today; native path planned (Qt Multimedia). |
-| Web (`.html`) | partial | Via external engine today; native path planned (Qt WebEngine + local server + shim). |
-| Scene (`scene.json`) | partial | External engine only; native parser/runtime planned (2D subset first). |
-| Scene package (`scene.pkg`) | planned | PKGV layout audited; decoder not implemented. |
-| Texture (`.tex`) | planned | Header/container/compression/sprite layout audited; decoder not implemented. |
-| Image wallpapers (png/jpg/gif) | planned | UI/model currently centered on Workshop project types. |
-| Application wallpapers | blocked | Not supported (WE 2.9 removed for security). |
+## Bunk (`2134765860`) status (regression test, not project goal)
+- Detected/parsed: **yes** (project, PKG, 93 entries, scene.json, 42 objects).
+- Rust/wgpu rendered output: **yes, partial PNG** (`/tmp/opencode/lwe-renders/bunk_2134765860.png`, 1280x720) via `lwe-render`.
+- Layers composed by Rust renderer: 17 (image + solid + fullscreen placeholders); particle/text unsupported; effects detected but not rendered.
+- Per-layer diagnostic PNGs: `/tmp/opencode/lwe-renders/bunk_2134765860_layers.layers/`.
+- Visual parity: **no**. Missing real effect passes, masks, composite FBOs, particles, text, animation/audio bindings.
+- C++ renderer used for Rust PNG: **no**.
 
-## Scene feature parity (target)
+## Universal batch validation (Rust/wgpu)
+Rendered PNGs (no C++ renderer) from real Workshop projects:
+- `2134765860` (Bunk, scene/pkg, complex effects) -> partial.
+- `1116432824` (scene gifscene.pkg) -> rendered (basic).
+- `3144072484` (scene pkg) -> rendered (basic).
+- `1506331299`, `1570702683`, `1854644945`, `1963120986` (scene pkgs, batch) -> rendered (basic).
+Also confirmed generic source resolution for `gifscene.pkg`/`gifscene.json`.
 
-| Feature | Status | Notes |
-|---|---|---|
-| Image layers / origin+scale+angles | planned | Coordinate mapping defined in spec. |
-| Text layers / local fonts | planned | |
-| Particle systems (basic) | planned | Mapped to QtQuick.Particles subset. |
-| Keyframe animations (origin/scale/angles/alpha/color) | planned | Pure-function interpolation planned. |
-| User properties (`user` bindings) | partial | Project properties editor exists; scene runtime bindings planned. |
-| SceneScript (`update`/`init`/scriptproperties) | planned | QJSEngine sandbox/timeout planned. |
-| Audio-reactive scripts (`engine.registerAudioBuffers`) | planned | PulseAudio+FFTW planned. |
-| 3D skinned/morph/puppet/physics/HLSL arbitrary | blocked/partial | Not promised as full parity; will be reported as unsupported when missing. |
-
-## Controls / UX
-
-| Feature | Status | Notes |
-|---|---|---|
-| Library scan/search/type filter | done | Unit-tested. |
-| Favorites / history | done | Persisted in config. |
-| Properties editor | done | `general.properties`, conditions, colors, sliders, bools, combos. |
-| Pagination / sort / active badge | planned | Specified. |
-| Playlists (interval/day-night) | planned | Specified. |
-| Quick effects (brightness/contrast/saturation/hue/zoom/offset/flip) | planned | Specified. |
-| Per-scene object disable | planned | Specified. |
-
-## Current implementation status (2026-12-29, branch feat/native-engine)
-
-- Native runtime `lwe-engine` exists (Qt6/QML): window mode, control socket JSON, basic image/video/web playback, basic static scene layer rendering from `.pkg`/scene.json (materialized to cache), `.tex` decode (RGBA8/RG8/R8/DXT1/DXT5/BC2/LZ4 subset) with cache PNG.
-- `PkgArchive`/`PkgReader` extract `.pkg` to cache only; no Workshop writes.
-- `lwe-layer-shell` Qt Wayland plugin exists (wlr-layer-shell protocol); protocol smoke test with isolated compositor is still pending.
-- Audio spectrum/MPRIS: parsing/helpers and safe start/stop present; real PulseAudio/FFTW capture not fully wired.
-- Not yet full parity: particles/effects/scripts full scene runtime, web property shim, transitions/effects applied in QML runtime, isolated weston smoke, packaging CI.
-
-## Packaging / distribution
-
-| Artifact | Status | Notes |
-|---|---|---|
-| Local install script (`--user/--prefix/--destdir`) | partial | Exists; needs update when native engine lands. |
-| Arch PKGBUILD | partial | Exists in `install/`; not validated in clean chroot CI. |
-| systemd user unit + desktop entry | partial | Exists. |
-| AppImage | planned | No CI workflow yet. |
-| DEB | planned | No CI workflow yet. |
-| RPM | planned | No CI workflow yet. |
-| AUR `.SRCINFO` / publish | planned | Do not publish without explicit authorization. |
-| GitHub Actions release pipeline | planned | `.github/workflows/` missing. |
+## Known limitations
+- Unknown/extra formats are reported by diagnostic but not fully decoded/rendered.
+- No guarantee of total compatibility with all Workshop projects (proprietary/Windows-specific behaviors may exist).
+- Current Rust renderer is a prototype, not the final engine.
