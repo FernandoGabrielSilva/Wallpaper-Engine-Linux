@@ -21,6 +21,7 @@ add_library(lwe_core STATIC
     src/core/WallpaperProject.cpp
     src/core/WallpaperProperties.cpp
     src/core/WallpaperResolver.cpp
+    src/core/PlaylistScheduler.cpp
     src/steam/SteamLibraryScanner.cpp
     src/backend/ControlClient.cpp
     src/backend/EngineBackend.cpp

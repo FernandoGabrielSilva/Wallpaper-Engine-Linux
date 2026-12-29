@@ -6,6 +6,7 @@
 #include "core/PowerSupply.h"
 #include "core/WallpaperProperties.h"
 #include "core/WallpaperResolver.h"
+#include "core/PlaylistScheduler.h"
 #include "daemon/PauseRules.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
@@ -791,6 +792,29 @@ private slots:
         QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, false));
         inputs.last().insert("corked", true);
         QVERIFY(!lwe::PauseRules::shouldAutomuteOthers(inputs, 1234, true));
+    }
+
+    void playlistSchedulerIntervalAndSchedule() {
+        lwe::PlaylistEntry p;
+        p.name = "Mix";
+        p.items = {"/a", "/b", "/c"};
+        p.intervalMinutes = 10;
+        p.mode = "interval";
+        QCOMPARE(lwe::PlaylistScheduler::nextInInterval(p, "/a"), QString("/b"));
+        QCOMPARE(lwe::PlaylistScheduler::nextInInterval(p, "/c"), QString("/a"));
+        p.shuffle = true;
+        const QString next = lwe::PlaylistScheduler::nextInInterval(p, "/b", 1);
+        QVERIFY(next == "/a" || next == "/c");
+
+        lwe::PlaylistEntry day;
+        day.mode = "schedule";
+        day.schedule = {{QTime(8,0), "/morning"}, {QTime(20,0), "/night"}};
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(7,59)), QString("/night"));
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(8,0)), QString("/morning"));
+        QCOMPARE(lwe::PlaylistScheduler::currentAt(day, QTime(21,0)), QString("/night"));
+        auto nextAfter = lwe::PlaylistScheduler::nextAfter(day, QTime(21,0));
+        QCOMPARE(nextAfter.first, QTime(8,0));
+        QCOMPARE(nextAfter.second, QString("/morning"));
     }
 };
 
