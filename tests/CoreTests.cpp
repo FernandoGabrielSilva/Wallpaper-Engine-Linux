@@ -1,6 +1,7 @@
 #include "app/WallpaperModel.h"
 #include "app/SingleInstance.h"
 #include "app/WindowLifecycle.h"
+#include "core/PkgReader.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -735,22 +736,34 @@ private slots:
         QCOMPARE(vid.type, lwe::WallpaperType::Video);
         QCOMPARE(vid.absoluteMainFile, QFileInfo(mp4).absoluteFilePath());
 
-        const QString pkgDir = dir.filePath("pkgproj");
-        QVERIFY(QDir().mkpath(pkgDir));
-        QFile pj2(pkgDir + "/project.json");
-        QVERIFY(pj2.open(QIODevice::WriteOnly));
-        pj2.write(R"({"title":"Pkg","type":"scene","file":"scene.pkg","general":{"properties":{"enabled":{"type":"bool","value":true}}}})");
-        pj2.close();
-        QFile pkg(pkgDir + "/scene.pkg");
+        const QString pkgPath = dir.filePath("scene.pkg");
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32((quint32)v.size()) + v; };
+        const QByteArray pkgProject = R"({"title":"Pkg","type":"scene","file":"scene.json","general":{"properties":{"enabled":{"type":"bool","value":true}}}})";
+        const QByteArray pkgScene = "{}";
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(2);
+        QByteArray data;
+        struct Rec { QByteArray name; quint32 off; quint32 size; };
+        QVector<Rec> recs;
+        recs.push_back({"project.json", (quint32)data.size(), (quint32)pkgProject.size()}); data += pkgProject;
+        recs.push_back({"scene.json", (quint32)data.size(), (quint32)pkgScene.size()}); data += pkgScene;
+        for (const Rec& r : recs) { table += str(r.name); table += u32(r.off); table += u32(r.size); }
+        QFile pkg(pkgPath);
         QVERIFY(pkg.open(QIODevice::WriteOnly));
-        pkg.write("PKGV");
+        pkg.write(table + data);
         pkg.close();
-        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkg.fileName().isEmpty() ? QString() : pkgDir + "/scene.pkg");
-        QVERIFY(pkgRes.valid);
+
+        const QByteArray oldCache = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", dir.filePath("cache").toUtf8());
+        const lwe::ResolvedWallpaper pkgRes = lwe::WallpaperResolver::resolve(pkgPath);
+        QVERIFY2(pkgRes.valid, qPrintable(pkgRes.reason));
         QCOMPARE(pkgRes.type, lwe::WallpaperType::Scene);
-        QCOMPARE(pkgRes.projectJson, QFileInfo(pkgDir + "/project.json").absoluteFilePath());
-        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgDir + "/scene.pkg");
+        QVERIFY(pkgRes.projectJson.endsWith("project.json"));
+        const QMap<QString, QString> pkgDefs = lwe::WallpaperResolver::propertyDefaultsFor(pkgPath);
         QCOMPARE(pkgDefs.value("enabled"), QString("true"));
+        if (oldCache.isEmpty()) qunsetenv("XDG_CACHE_HOME"); else qputenv("XDG_CACHE_HOME", oldCache);
 
         const lwe::ResolvedWallpaper missing = lwe::WallpaperResolver::resolve(dir.filePath("nope"));
         QVERIFY(!missing.valid);
@@ -1311,6 +1324,70 @@ private slots:
         QVERIFY(lwe::WindowLifecycle::shouldHideOnMinimize(true, true));
         QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(false, true));
         QVERIFY(!lwe::WindowLifecycle::shouldHideOnMinimize(true, false));
+    }
+
+    void pkgReaderExtractsSyntheticPkgSafely() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pkgPath = dir.filePath("scene.pkg");
+
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32(v.size()) + v; };
+        const QByteArray scene = "{\"ok\":true}";
+        const QByteArray tex = "TEXDATA";
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(2);
+        QByteArray data;
+        struct Rec { QByteArray name; quint32 off; quint32 size; };
+        QVector<Rec> recs;
+        recs.push_back({"scene.json", (quint32)data.size(), (quint32)scene.size()}); data += scene;
+        recs.push_back({"materials/a.tex", (quint32)data.size(), (quint32)tex.size()}); data += tex;
+        for (const Rec& r : recs) {
+            table += str(r.name);
+            table += u32(r.off);
+            table += u32(r.size);
+        }
+        QFile pkg(pkgPath);
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write(table + data);
+        pkg.close();
+
+        lwe::PkgReader reader;
+        QString err;
+        QVERIFY2(reader.load(pkgPath, &err), qPrintable(err));
+        QCOMPARE(reader.version(), QString("PKGV0001"));
+        QCOMPARE(reader.entries().size(), 2);
+
+        const QString outDir = dir.filePath("out");
+        QVERIFY2(reader.extractTo(outDir, &err), qPrintable(err));
+        QFile outScene(outDir + "/scene.json");
+        QVERIFY(outScene.open(QIODevice::ReadOnly));
+        QCOMPARE(outScene.readAll(), scene);
+        QFile outTex(outDir + "/materials/a.tex");
+        QVERIFY(outTex.open(QIODevice::ReadOnly));
+        QCOMPARE(outTex.readAll(), tex);
+    }
+
+    void pkgReaderRejectsTraversal() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pkgPath = dir.filePath("bad.pkg");
+        auto u32 = [](quint32 v) { QByteArray b(4, '\0'); qToLittleEndian(v, reinterpret_cast<uchar*>(b.data())); return b; };
+        auto str = [&](const QByteArray& v) { return u32(v.size()) + v; };
+        QByteArray table;
+        table += str("PKGV0001");
+        table += u32(1);
+        table += str("../evil.txt");
+        table += u32(0);
+        table += u32(4);
+        QFile pkg(pkgPath);
+        QVERIFY(pkg.open(QIODevice::WriteOnly));
+        pkg.write(table + QByteArray("evil"));
+        pkg.close();
+        lwe::PkgReader reader;
+        QString err;
+        QVERIFY(!reader.load(pkgPath, &err));
     }
 };
 
