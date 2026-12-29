@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantList>
 #include <map>
 #include <memory>
 
@@ -63,6 +64,11 @@ public:
     // Re-evaluates the battery pause policy; returns the effective battery-pause state.
     Q_INVOKABLE bool refreshPowerState();
     Q_INVOKABLE bool refreshFullscreenState() const;
+    Q_INVOKABLE QVariantMap activeWallpapers() const;
+    Q_INVOKABLE bool startPlaylist(const QString& name, const QString& output = QString());
+    Q_INVOKABLE bool stopPlaylist();
+    Q_INVOKABLE bool nextPlaylistItem();
+    Q_INVOKABLE QVariantList playlists() const;
 
     int wallpaperCount() const { return m_wallpapers.size(); }
     QString status() const { return m_status; }
@@ -86,6 +92,7 @@ signals:
     void historyChanged(const QStringList& history);
     void pausedChanged(bool paused);
     void activeCountChanged(int count);
+    void activeWallpapersChanged();
 
 private:
     void setStatus(const QString& s);
