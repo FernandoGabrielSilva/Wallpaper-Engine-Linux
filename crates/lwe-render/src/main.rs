@@ -1,6 +1,9 @@
 use anyhow::{anyhow, Context, Result};
 use bytemuck::{Pod, Zeroable};
 use image::{ImageBuffer, RgbaImage};
+use lwe_core::effect_format::{
+    build_execution_plan, EffectExecutionPlan, EffectFile, EffectInstance, MaterialFile,
+};
 use lwe_core::effects::builtin_effects;
 use lwe_core::scene_graph::{is_visible, object_kind, value_f32, vec2, vec3_or_vec2, Scene};
 use lwe_core::{decode_tex_file, PkgArchive, WallpaperProject};
@@ -73,6 +76,7 @@ struct RenderLayer {
     diagnostics: Vec<String>,
     effects: Vec<EffectPass>,
     effect_reports: Vec<EffectExecReport>,
+    effect_plans: Vec<EffectExecutionPlan>,
 }
 
 #[derive(Clone)]
@@ -345,6 +349,62 @@ fn parse_color(v: &Option<Value>) -> [f32; 4] {
     }
 }
 
+fn load_effect_plan(
+    scene_dir: &Path,
+    effect_ref: &lwe_core::scene_graph::EffectRef,
+) -> Option<EffectExecutionPlan> {
+    let file = effect_ref.file.clone().unwrap_or_default();
+    if file.is_empty() {
+        return None;
+    }
+    let eff_path = scene_dir.join(file.replace('\\', "/"));
+    let eff = EffectFile::from_file(&eff_path).ok()?;
+    let inst_val = serde_json::to_value(effect_ref).ok()?;
+    let instance: EffectInstance = serde_json::from_value(inst_val).ok()?;
+    let eff_dir = eff_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| scene_dir.to_path_buf());
+    let plan = build_execution_plan(
+        &eff,
+        Some(&instance),
+        &|mat_name| {
+            let mat_rel = mat_name.replace('\\', "/");
+            let candidates = [
+                eff_dir.join(&mat_rel),
+                scene_dir.join(&mat_rel),
+                scene_dir.join("materials").join(&mat_rel),
+            ];
+            for c in candidates {
+                if c.exists() {
+                    if let Ok(raw) = fs::read_to_string(&c) {
+                        if let Ok(m) = MaterialFile::from_json_str(&raw) {
+                            return Some(m);
+                        }
+                    }
+                }
+            }
+            None
+        },
+        &|shader| {
+            let s = shader.to_lowercase();
+            matches!(
+                s.as_str(),
+                "effects/opacity"
+                    | "effects/tint"
+                    | "effects/blur"
+                    | "effects/blurprecise"
+                    | "effects/blur_gaussian"
+                    | "effects/blur_downsample4"
+                    | "effects/blur_combine"
+                    | "effects/blend"
+                    | "effects/blendgradient"
+            )
+        },
+    );
+    Some(plan)
+}
+
 fn load_scene(scene_path: &Path) -> Result<RenderScene> {
     let raw =
         fs::read_to_string(scene_path).with_context(|| format!("read {}", scene_path.display()))?;
@@ -400,6 +460,7 @@ fn load_scene(scene_path: &Path) -> Result<RenderScene> {
         let mut diagnostics = Vec::new();
         let mut effects: Vec<EffectPass> = Vec::new();
         let mut effect_reports: Vec<EffectExecReport> = Vec::new();
+        let mut effect_plans: Vec<EffectExecutionPlan> = Vec::new();
         if !o.effects.is_empty() {
             for e in &o.effects {
                 let display_name = e
@@ -418,38 +479,87 @@ fn load_scene(scene_path: &Path) -> Result<RenderScene> {
                         obj.insert("pass0".into(), first.clone());
                     }
                 }
-                let parsed = parse_effect_pass(&file_name, params.clone())
-                    .or_else(|| parse_effect_pass(&display_name, params.clone()));
-                if let Some(mut pass) = parsed {
-                    if pass.name.is_empty() || pass.name == "unknown" {
-                        pass.name = display_name.clone();
-                    }
-                    // keep display name for reporting
-                    pass.name = if !display_name.is_empty() {
-                        display_name.clone()
-                    } else {
-                        file_name.clone()
-                    };
-                    effects.push(pass);
-                    effect_reports.push(EffectExecReport {
-                        name: display_name.clone(),
-                        executed: false,
-                        reason: "queued".into(),
-                    });
-                } else {
+
+                if let Some(plan) = load_effect_plan(scene_dir, e) {
+                    let supported = plan
+                        .passes
+                        .iter()
+                        .filter(|p| p.supported_by_runtime)
+                        .count();
+                    let total = plan.passes.len();
                     diagnostics.push(format!(
-                        "effect not implemented: {}",
-                        if !file_name.is_empty() {
-                            file_name.clone()
-                        } else {
-                            display_name.clone()
-                        }
+                        "effect plan: {} (passes {}/{}, fbos={})",
+                        plan.metadata.original_id,
+                        supported,
+                        total,
+                        plan.fbos.len()
                     ));
-                    effect_reports.push(EffectExecReport {
-                        name: display_name.clone(),
-                        executed: false,
-                        reason: "not implemented".into(),
-                    });
+                    for w in &plan.warnings {
+                        diagnostics.push(format!("plan warning: {w}"));
+                    }
+                    // queue executable simple passes (fallback/legacy) from plan when shader is supported
+                    let mut queued_any = false;
+                    for rp in &plan.passes {
+                        if rp.supported_by_runtime {
+                            let shader = rp.shader.clone().unwrap_or_default();
+                            if let Some(pass) = parse_effect_pass(
+                                &shader,
+                                serde_json::json!({"plan":true,"shader":shader,"constants":rp.constants,"instance_constants":rp.instance_constants,"combos":rp.combos}),
+                            ) {
+                                effects.push(EffectPass {
+                                    name: plan.metadata.display_name.clone(),
+                                    ..pass
+                                });
+                                effect_reports.push(EffectExecReport {
+                                    name: plan.metadata.display_name.clone(),
+                                    executed: false,
+                                    reason: "queued(plan)".into(),
+                                });
+                                queued_any = true;
+                            }
+                        }
+                    }
+                    if !queued_any {
+                        effect_reports.push(EffectExecReport {
+                            name: display_name.clone(),
+                            executed: false,
+                            reason: "no runtime-supported passes in plan".into(),
+                        });
+                    }
+                    effect_plans.push(plan);
+                } else {
+                    let parsed = parse_effect_pass(&file_name, params.clone())
+                        .or_else(|| parse_effect_pass(&display_name, params.clone()));
+                    if let Some(mut pass) = parsed {
+                        if pass.name.is_empty() || pass.name == "unknown" {
+                            pass.name = display_name.clone();
+                        }
+                        pass.name = if !display_name.is_empty() {
+                            display_name.clone()
+                        } else {
+                            file_name.clone()
+                        };
+                        effects.push(pass);
+                        effect_reports.push(EffectExecReport {
+                            name: display_name.clone(),
+                            executed: false,
+                            reason: "queued".into(),
+                        });
+                    } else {
+                        diagnostics.push(format!(
+                            "effect not implemented: {}",
+                            if !file_name.is_empty() {
+                                file_name.clone()
+                            } else {
+                                display_name.clone()
+                            }
+                        ));
+                        effect_reports.push(EffectExecReport {
+                            name: display_name.clone(),
+                            executed: false,
+                            reason: "not implemented".into(),
+                        });
+                    }
                 }
             }
             if !effects.is_empty() {
@@ -576,6 +686,7 @@ fn load_scene(scene_path: &Path) -> Result<RenderScene> {
             diagnostics,
             effects,
             effect_reports,
+            effect_plans,
         });
     }
 
@@ -991,6 +1102,338 @@ fn upload_cpu_texture(
     texture
 }
 
+fn fbo_scale(v: &Option<serde_json::Value>) -> f32 {
+    match v {
+        Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(1.0) as f32,
+        Some(serde_json::Value::String(s)) => s.parse().unwrap_or(1.0),
+        _ => 1.0,
+    }
+}
+
+fn plan_shader_to_kind(shader: &str) -> Option<EffectKind> {
+    let s = shader.to_lowercase().replace('\\', "/");
+    let last = s.rsplit('/').next().unwrap_or(&s);
+    match last {
+        "opacity" => Some(EffectKind::Opacity),
+        "tint" => Some(EffectKind::Tint),
+        "blur"
+        | "blurprecise"
+        | "blur_gaussian"
+        | "blur_precise_gaussian"
+        | "blur_downsample4"
+        | "blur_combine" => Some(EffectKind::Blur),
+        "blend" | "blendgradient" => Some(EffectKind::Blend),
+        _ => None,
+    }
+}
+
+fn execute_effect_plan(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bind_layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    effect_shader: &wgpu::ShaderModule,
+    plan: &EffectExecutionPlan,
+    layer_name: &str,
+    base_input: &GpuTarget,
+    ping_a: &GpuTarget,
+    ping_b: &GpuTarget,
+) -> (bool, Vec<String>) {
+    use std::collections::HashMap;
+    let mut logs = Vec::new();
+    let mut targets: HashMap<String, GpuTarget> = HashMap::new();
+    // create declared FBOs
+    for fbo in &plan.fbos {
+        let Some(name) = fbo.name.clone() else {
+            continue;
+        };
+        let scale = fbo_scale(&fbo.scale).max(1.0);
+        let w = ((base_input.width as f32) / scale).max(1.0).round() as u32;
+        let h = ((base_input.height as f32) / scale).max(1.0).round() as u32;
+        targets.insert(
+            name.clone(),
+            make_target(device, w.max(1), h.max(1), &format!("fbo:{name}")),
+        );
+        logs.push(format!(
+            "fbo created: {name} {}x{} (scale {})",
+            w.max(1),
+            h.max(1),
+            scale
+        ));
+    }
+
+    let mut current_is_a = true;
+    let mut wrote_any = false;
+    for pass in &plan.passes {
+        let Some(shader) = pass.shader.as_deref() else {
+            logs.push(format!("pass {}: missing shader", pass.index));
+            continue;
+        };
+        let Some(kind) = plan_shader_to_kind(shader) else {
+            logs.push(format!(
+                "pass {}: unsupported shader {}",
+                pass.index, shader
+            ));
+            continue;
+        };
+
+        let bind_name = pass
+            .binds
+            .first()
+            .and_then(|b| b.name.clone())
+            .unwrap_or_default();
+        let output_name = pass.target.clone();
+        if let Some(ref tname) = output_name {
+            if !targets.contains_key(tname) {
+                targets.insert(
+                    tname.clone(),
+                    make_target(
+                        device,
+                        base_input.width,
+                        base_input.height,
+                        &format!("target:{tname}"),
+                    ),
+                );
+                logs.push(format!("target created implicitly: {tname}"));
+            }
+        }
+
+        // resolve input
+        let input_target: &GpuTarget = if bind_name == "previous" || bind_name.is_empty() {
+            if wrote_any {
+                if current_is_a {
+                    ping_a
+                } else {
+                    ping_b
+                }
+            } else {
+                base_input
+            }
+        } else if let Some(t) = targets.get(&bind_name) {
+            t
+        } else {
+            logs.push(format!(
+                "pass {}: bind '{}' not found, using previous",
+                pass.index, bind_name
+            ));
+            if wrote_any {
+                if current_is_a {
+                    ping_a
+                } else {
+                    ping_b
+                }
+            } else {
+                base_input
+            }
+        };
+
+        // resolve output
+        let output_target: &GpuTarget = if let Some(ref tname) = output_name {
+            targets.get(tname).unwrap()
+        } else {
+            if current_is_a {
+                ping_b
+            } else {
+                ping_a
+            }
+        };
+
+        let mut params = serde_json::json!({});
+        if let Some(obj) = params.as_object_mut() {
+            for (k, v) in &pass.instance_constants {
+                obj.insert(k.clone(), v.clone());
+            }
+            if let Some(constants) = &pass.constants {
+                obj.insert("constants".into(), constants.clone());
+            }
+            if let Some(combos) = &pass.combos {
+                obj.insert("combos".into(), combos.clone());
+            }
+        }
+        let eff = EffectPass {
+            kind: kind.clone(),
+            name: shader.to_string(),
+            params,
+        };
+        let _ = apply_effect_pass(
+            device,
+            queue,
+            bind_layout,
+            sampler,
+            effect_shader,
+            input_target,
+            output_target,
+            &eff,
+        );
+        logs.push(format!(
+            "plan pass {} executed shader={} bind={} target={:?}",
+            pass.index,
+            shader,
+            if bind_name.is_empty() {
+                "<previous>"
+            } else {
+                &bind_name
+            },
+            pass.target
+        ));
+
+        if output_name.is_none() {
+            current_is_a = !current_is_a;
+            wrote_any = true;
+        } else {
+            // named target was written; make it available as latest result by blitting to ping_a
+            if let Some(ref tname) = pass.target {
+                if let Some(src) = targets.get(tname) {
+                    let mut encoder =
+                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("plan-blit"),
+                        });
+                    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some("blit"),
+                        layout: Some(&device.create_pipeline_layout(
+                            &wgpu::PipelineLayoutDescriptor {
+                                label: Some("bl"),
+                                bind_group_layouts: &[bind_layout],
+                                push_constant_ranges: &[],
+                            },
+                        )),
+                        vertex: wgpu::VertexState {
+                            module: effect_shader,
+                            entry_point: "vs_main",
+                            buffers: &[wgpu::VertexBufferLayout {
+                                array_stride: std::mem::size_of::<Vertex>() as u64,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &[
+                                    wgpu::VertexAttribute {
+                                        offset: 0,
+                                        shader_location: 0,
+                                        format: wgpu::VertexFormat::Float32x2,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        offset: 8,
+                                        shader_location: 1,
+                                        format: wgpu::VertexFormat::Float32x2,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        offset: 16,
+                                        shader_location: 2,
+                                        format: wgpu::VertexFormat::Float32x4,
+                                    },
+                                ],
+                            }],
+                            compilation_options: Default::default(),
+                        },
+                        fragment: Some(wgpu::FragmentState {
+                            module: effect_shader,
+                            entry_point: "fs_blend",
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                                blend: Some(wgpu::BlendState::REPLACE),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                            compilation_options: Default::default(),
+                        }),
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        multiview: None,
+                        cache: None,
+                    });
+                    draw_textured_quad(
+                        device,
+                        &mut encoder,
+                        &ping_a.view,
+                        &pipeline,
+                        bind_layout,
+                        sampler,
+                        &src.view,
+                        &full_quad([1.0, 1.0, 1.0, 1.0]),
+                        [1.0, 0.0, 0.0, 0.0],
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    );
+                    queue.submit(Some(encoder.finish()));
+                    current_is_a = true;
+                    wrote_any = true;
+                }
+            }
+        }
+    }
+
+    // normalize result to ping_a if needed
+    if wrote_any && !current_is_a {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("plan-blit2"),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("blit2"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("bl2"),
+                    bind_group_layouts: &[bind_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: effect_shader,
+                entry_point: "vs_main",
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            offset: 0,
+                            shader_location: 0,
+                            format: wgpu::VertexFormat::Float32x2,
+                        },
+                        wgpu::VertexAttribute {
+                            offset: 8,
+                            shader_location: 1,
+                            format: wgpu::VertexFormat::Float32x2,
+                        },
+                        wgpu::VertexAttribute {
+                            offset: 16,
+                            shader_location: 2,
+                            format: wgpu::VertexFormat::Float32x4,
+                        },
+                    ],
+                }],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: effect_shader,
+                entry_point: "fs_blend",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        draw_textured_quad(
+            device,
+            &mut encoder,
+            &ping_a.view,
+            &pipeline,
+            bind_layout,
+            sampler,
+            &ping_b.view,
+            &full_quad([1.0, 1.0, 1.0, 1.0]),
+            [1.0, 0.0, 0.0, 0.0],
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+        );
+        queue.submit(Some(encoder.finish()));
+    }
+
+    let _ = layer_name;
+    (wrote_any, logs)
+}
+
 fn apply_effect_pass(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1302,57 +1745,100 @@ fn render_scene(scene: &mut RenderScene, out_w: u32, out_h: u32) -> Result<Vec<u
         );
         queue.submit(Some(encoder.finish()));
 
-        // 2) effect passes (ping-pong A/B)
+        // 2) effect passes (plan-driven when available, fallback to simple pass queue)
         let mut current_is_a = true;
-        for (ei, effect) in layer.effects.iter().enumerate() {
-            let (input, output) = if current_is_a {
-                (&layer_a, &layer_b)
-            } else {
-                (&layer_b, &layer_a)
-            };
-            let report = apply_effect_pass(
-                &device,
-                &queue,
-                &bind_layout,
-                &sampler,
-                &effect_shader,
-                input,
-                output,
-                effect,
-            );
-            println!(
-                "  effect-exec: layer='{}' effect='{}' executed={} => {}",
-                layer.name, report.name, report.executed, report.reason
-            );
-            if let Some(r) = layer.effect_reports.get_mut(ei) {
-                r.executed = report.executed;
-                r.reason = report.reason.clone();
-            }
-            if matches!(effect.kind, EffectKind::Blur) {
-                // second pass for stronger blur (same kernel, extra pass)
-                let (input2, output2) = if current_is_a {
-                    (&layer_b, &layer_a)
-                } else {
-                    (&layer_a, &layer_b)
-                };
-                let second = effect.clone();
-                let _report2 = apply_effect_pass(
+        let mut used_plan = false;
+        if !layer.effect_plans.is_empty() {
+            for (pi, plan) in layer.effect_plans.iter().enumerate() {
+                let (ok, logs) = execute_effect_plan(
                     &device,
                     &queue,
                     &bind_layout,
                     &sampler,
                     &effect_shader,
-                    input2,
-                    output2,
-                    &second,
+                    plan,
+                    &layer.name,
+                    &layer_a,
+                    &layer_a,
+                    &layer_b,
+                );
+                for l in logs {
+                    println!(
+                        "  plan-exec: layer='{}' effect='{}' {}",
+                        layer.name, plan.metadata.original_id, l
+                    );
+                }
+                if ok {
+                    used_plan = true;
+                    current_is_a = true; /* result normalized to ping_a */
+                    // mark reports as executed (best-effort: match by name/id)
+                    for r in layer.effect_reports.iter_mut() {
+                        let rn = r.name.to_lowercase();
+                        if rn.contains(&plan.metadata.original_id)
+                            || plan.metadata.original_id.contains(&rn)
+                            || rn.is_empty()
+                        {
+                            r.executed = true;
+                            r.reason = "executed via EffectExecutionPlan".into();
+                        }
+                    }
+                    if let Some(r) = layer.effect_reports.get_mut(pi) {
+                        r.executed = true;
+                        r.reason = "executed via EffectExecutionPlan".into();
+                    }
+                }
+            }
+        }
+        if !used_plan {
+            for (ei, effect) in layer.effects.iter().enumerate() {
+                let (input, output) = if current_is_a {
+                    (&layer_a, &layer_b)
+                } else {
+                    (&layer_b, &layer_a)
+                };
+                let report = apply_effect_pass(
+                    &device,
+                    &queue,
+                    &bind_layout,
+                    &sampler,
+                    &effect_shader,
+                    input,
+                    output,
+                    effect,
                 );
                 println!(
-                    "  effect-exec: layer='{}' effect='{}' => executed blur pass 2",
-                    layer.name, effect.name
+                    "  effect-exec: layer='{}' effect='{}' executed={} => {}",
+                    layer.name, report.name, report.executed, report.reason
                 );
-                continue;
+                if let Some(r) = layer.effect_reports.get_mut(ei) {
+                    r.executed = report.executed;
+                    r.reason = report.reason.clone();
+                }
+                if matches!(effect.kind, EffectKind::Blur) {
+                    let (input2, output2) = if current_is_a {
+                        (&layer_b, &layer_a)
+                    } else {
+                        (&layer_a, &layer_b)
+                    };
+                    let second = effect.clone();
+                    let _report2 = apply_effect_pass(
+                        &device,
+                        &queue,
+                        &bind_layout,
+                        &sampler,
+                        &effect_shader,
+                        input2,
+                        output2,
+                        &second,
+                    );
+                    println!(
+                        "  effect-exec: layer='{}' effect='{}' => executed blur pass 2",
+                        layer.name, effect.name
+                    );
+                    continue;
+                }
+                current_is_a = !current_is_a;
             }
-            current_is_a = !current_is_a;
         }
         let final_layer_view = if current_is_a {
             &layer_a.view

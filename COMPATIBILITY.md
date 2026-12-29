@@ -28,7 +28,8 @@ waterwaves (67), shake (60), pulse (55), waterripple (44), foliagesway (36), opa
 | Solid/fullscreen/composite/util layers | Yes | Partial | Partial | Partial | No | Placeholder/composition handling in Rust renderer; no real offscreen composite/effect passes. |
 | Blend/opacity/transforms/rotation | Yes | Partial | Partial | Partial | No | Alpha + basic blend modes + 2D transform/rotation in Rust/wgpu; masks not implemented. |
 | Effect registry (metadata + exec split) | Yes | Yes | N/A | Partial | No | Registry metadata exists; separate executable pass path exists for opacity/tint/blur/blend. |
-| Effect format parsing (effect.json/material/fbo/bind/constants) | Yes | Partial | N/A | N/A | No | Rust parser models real structure (passes/materials/fbos/binds/constantshadervalues) and builds execution plans; renderer not fully wired to this plan yet. |
+| Effect format parsing (effect.json/material/fbo/bind/constants) | Yes | Partial | N/A | N/A | No | Rust parser models real structure (passes/materials/fbos/binds/constantshadervalues) and builds execution plans. |
+| Plan-driven effect execution (FBO/bind/target graph) | Yes | Partial | Partial | Partial | No | Renderer creates named FBO targets (scale), resolves binds/targets, executes supported mapped shaders (opacity/tint/blur/blur_precise_gaussian/downsample/combine/blend) in plan order; unsupported shaders reported; not WE-accurate. |
 | Effects/shaders (FBO passes) | Yes | Partial | Partial | Partial | No | Opacity/Tint/Blur(5x5 box)/Blend passes execute as real WGSL render-target passes on real projects; params/WE semantics incomplete; no visual validation against original. |
 | Particles | Yes | No | No | No | No | 113 pkg projects contain particles. |
 | Animation/timelines/bindings | Yes | No | No | No | No | Not implemented. |

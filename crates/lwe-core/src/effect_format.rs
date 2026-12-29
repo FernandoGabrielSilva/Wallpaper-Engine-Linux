@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Raw effect definition as found in `effect.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
