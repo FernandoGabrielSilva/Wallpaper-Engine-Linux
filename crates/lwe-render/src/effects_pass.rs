@@ -23,41 +23,14 @@ pub struct EffectExecReport {
 }
 
 pub fn parse_effect_pass(name: &str, params: Value) -> Option<EffectPass> {
-    let raw = name.trim().replace('\\', "/").to_lowercase();
-    // extract candidate tokens: full name, basename, parent dir name
-    let mut candidates: Vec<String> = Vec::new();
-    candidates.push(raw.clone());
-    let path = std::path::Path::new(&raw);
-    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-        if stem != "effect" {
-            candidates.push(stem.to_string());
-        }
-    }
-    if let Some(parent) = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str())
-    {
-        candidates.push(parent.to_string());
-    }
-    // also handle names like "effects/workshop/123/name/effect.json"
-    for part in raw.split('/').rev() {
-        if part.is_empty() || part == "effect.json" || part == "effects" || part == "workshop" {
-            continue;
-        }
-        if part.chars().all(|c| c.is_ascii_digit()) {
-            continue;
-        }
-        candidates.push(part.to_string());
-        break;
-    }
-    let kind = candidates.iter().find_map(|n| match n.as_str() {
-        "opacity" => Some(EffectKind::Opacity),
-        "tint" => Some(EffectKind::Tint),
-        "blur" | "blurprecise" => Some(EffectKind::Blur),
-        "blend" | "blendgradient" => Some(EffectKind::Blend),
-        _ => None,
-    })?;
+    let id = lwe_core::effect_format::normalize_effect_id(Some(name), Some(name));
+    let kind = match id.as_str() {
+        "opacity" => EffectKind::Opacity,
+        "tint" => EffectKind::Tint,
+        "blur" | "blurprecise" => EffectKind::Blur,
+        "blend" | "blendgradient" => EffectKind::Blend,
+        _ => return None,
+    };
     Some(EffectPass {
         kind,
         name: name.to_string(),

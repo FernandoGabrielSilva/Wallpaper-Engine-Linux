@@ -1,4 +1,5 @@
 pub mod diagnostic;
+pub mod effect_format;
 pub mod effects;
 pub mod pkg;
 pub mod project;
@@ -8,6 +9,10 @@ pub mod scene_graph;
 pub mod tex;
 
 pub use diagnostic::{diagnose_library, diagnose_project, LibraryDiagnostic, ProjectDiagnostic};
+pub use effect_format::{
+    build_execution_plan, normalize_effect_id, EffectExecutionPlan, EffectExecutionReport,
+    EffectFile, EffectInstance, EffectMetadata, FboDef, MaterialFile,
+};
 pub use effects::{builtin_effects, find_effect, EffectDefinition, EffectStatus};
 pub use pkg::PkgArchive;
 pub use project::{ProjectKind, WallpaperProject};

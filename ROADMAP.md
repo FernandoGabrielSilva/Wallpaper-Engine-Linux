@@ -11,6 +11,8 @@
 - [x] Typed scene graph (Rust) + effect registry metadata for top audit effects.
 - [x] Universal composition prototype: image/solid/fullscreen/composite placeholders, alpha, blend modes, 2D transform/rotation, per-layer PNG dumps, batch render over real Workshop scenes.
 - [x] Render targets + executable WGSL effect passes (opacity/tint/blur/blend) with real execution logs (prototype, not WE-accurate).
+- [x] Generic effect format parser/model (effect.json/material/fbos/binds/instance constants) + execution plan (Rust, tested).
+- [ ] Wire execution plan to GPU compositor (FBO targets/binds/multi-pass/material constants) for supported shaders.
 - [ ] Real composite/FBO semantics, mask pass in GPU, WE-accurate effect params/shaders.
 - [ ] Full typed graph runtime (material/shader/particle/animation/property bindings).
 - [ ] Full TEX format coverage + tests against real library samples.
