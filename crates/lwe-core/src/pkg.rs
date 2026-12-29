@@ -14,6 +14,7 @@ pub struct PkgArchive {
     pub path: PathBuf,
     pub version: String,
     entries: BTreeMap<String, PkgEntry>,
+    data: Vec<u8>,
 }
 
 impl PkgArchive {
@@ -47,7 +48,14 @@ impl PkgArchive {
             let size = read_u32(&bytes, &mut off)? as usize;
             entries.insert(name.to_lowercase(), PkgEntry { name, offset: entry_offset, size });
         }
-        Ok(Self { path: path.to_path_buf(), version, entries })
+        let data = bytes[off..].to_vec();
+        // Validate bounds
+        for e in entries.values() {
+            if e.offset + e.size > data.len() {
+                return Err(format!("pkg entry out of bounds: {}", e.name));
+            }
+        }
+        Ok(Self { path: path.to_path_buf(), version, entries, data })
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -56,5 +64,25 @@ impl PkgArchive {
 
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(&name.to_lowercase())
+    }
+
+    pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        let e = self.entries.get(&name.to_lowercase()).ok_or_else(|| format!("missing entry: {name}"))?;
+        Ok(self.data[e.offset..e.offset+e.size].to_vec())
+    }
+
+    pub fn materialize(&self, out_dir: &Path) -> Result<PathBuf, String> {
+        fs::create_dir_all(out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+        for e in self.entries.values() {
+            // Safety: reject traversal
+            if e.name.contains("..") || e.name.starts_with('/') || e.name.contains(':') {
+                return Err(format!("unsafe pkg entry: {}", e.name));
+            }
+            let rel = e.name.replace('\\', "/");
+            let out = out_dir.join(&rel);
+            if let Some(parent) = out.parent() { fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?; }
+            fs::write(&out, &self.data[e.offset..e.offset+e.size]).map_err(|e| format!("write {}: {e}", out.display()))?;
+        }
+        Ok(out_dir.to_path_buf())
     }
 }

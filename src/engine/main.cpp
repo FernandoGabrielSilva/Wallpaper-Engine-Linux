@@ -5,6 +5,7 @@
 #include "audio/AudioSpectrum.h"
 #include "audio/MprisMonitor.h"
 #include "web/WebLocalServer.h"
+#include "tex/TexDecoder.h"
 #include "core/PkgMaterializer.h"
 #include "core/TexReader.h"
 #include "core/WallpaperResolver.h"
@@ -72,14 +73,14 @@ static QString ensureTexPng(const QString& texPath) {
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex());
     const QString out = QDir(lwe::Paths::cacheDir()).filePath("tex/" + hash + ".png");
     if (QFileInfo::exists(out)) return out;
-    lwe::TexReader reader;
-    QString err;
-    if (!reader.load(texPath, &err)) {
-        lwe::Logger::warn("lwe-engine", "tex decode failed: " + texPath + ": " + err);
+    lwe::TexDecoder decoder;
+    const auto res = decoder.decodeFile(texPath);
+    if (!res.ok || res.image.isNull()) {
+        lwe::Logger::warn("lwe-engine", "tex decode failed: " + texPath + ": " + res.error);
         return {};
     }
     QDir().mkpath(QFileInfo(out).absolutePath());
-    if (!reader.image().save(out, "PNG")) {
+    if (!res.image.save(out, "PNG")) {
         lwe::Logger::warn("lwe-engine", "tex png save failed: " + out);
         return {};
     }

@@ -1,0 +1,16 @@
+[package]
+name = "lwe-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lwe-core = { path = "../lwe-core" }
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+pollster = "0.4"
+wgpu = "22"
+winit = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

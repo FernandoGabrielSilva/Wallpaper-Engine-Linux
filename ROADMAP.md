@@ -1,5 +1,16 @@
 # Roadmap
 
+## 2026-12-29 (audit + Rust foundation)
+- [x] Audit architecture and Bunk diagnosis.
+- [x] Rust workspace (`lwe-core`, `lwe-cli`, `lwe-render`) compiles.
+- [x] Rust PKG inspect on real Bunk (`PKGV0022`, 93 entries).
+- [x] Rust TEX decoder (TEXB0003/0004 + LZ4 + DXT1/DXT5/RGBA/RG8/R8) initial.
+- [x] Rust/wgpu prototype renders Bunk basic image layers to PNG (no C++ renderer).
+- [ ] Full Bunk visual parity (effects/util layers/particles/masks/shaders).
+- [ ] Rust renderer window + Wayland integration.
+- [ ] Migrate runtime from C++ engine to Rust engine.
+
+
 This root roadmap summarizes product direction. The detailed engineering backlog lives in `docs/roadmap.md`.
 
 ## Phase 0 — Audit (done, 2026-12-29)
