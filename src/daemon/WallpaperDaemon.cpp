@@ -670,8 +670,17 @@ void WallpaperDaemon::setSinkInputsReaderForTests(std::function<QVector<QVariant
 }
 
 static bool readLogindBoolProperty(const char* prop) {
-    Q_UNUSED(prop);
-    return false;
+    QProcess proc;
+    proc.start(QStringLiteral("loginctl"),
+               {QStringLiteral("show-session"), QStringLiteral("self"),
+                QStringLiteral("-p"), QString::fromLatin1(prop), QStringLiteral("--value")});
+    if (!proc.waitForFinished(250)) {
+        proc.kill();
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) return false;
+    const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed().toLower();
+    return (out == QStringLiteral("yes") || out == QStringLiteral("true") || out == QStringLiteral("1"));
 }
 
 void WallpaperDaemon::refreshPolicyState() {
@@ -691,7 +700,29 @@ void WallpaperDaemon::refreshPolicyState() {
     }
 
     QVector<QVariantMap> sinkInputs;
-    if (m_sinkInputsReader) sinkInputs = m_sinkInputsReader();
+    if (m_sinkInputsReader) {
+        sinkInputs = m_sinkInputsReader();
+    } else if (m_config.automuteOthers) {
+        QProcess proc;
+        proc.start(QStringLiteral("pactl"), {QStringLiteral("list"), QStringLiteral("sink-inputs")});
+        if (proc.waitForFinished(300) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
+            const QStringList blocks = out.split(QStringLiteral("Sink Input #"), Qt::SkipEmptyParts);
+            for (const QString& b : blocks) {
+                QVariantMap m;
+                const QRegularExpression pidRe(QStringLiteral("application.process.id = \"?(\\d+)\"?"));
+                const QRegularExpression mediaRe(QStringLiteral("media.name = \"([^\"]*)\""));
+                const auto pidM = pidRe.match(b);
+                if (pidM.hasMatch()) m.insert("pid", pidM.captured(1).toULongLong());
+                const auto mediaM = mediaRe.match(b);
+                const QString media = mediaM.hasMatch() ? mediaM.captured(1).toLower() : QString();
+                m.insert("corked", b.contains("Corked: yes"));
+                m.insert("media", media);
+                m.insert("isVideo", media.contains("video") || media.contains("youtube") || media.contains("mpv") || media.contains("vlc"));
+                sinkInputs.push_back(m);
+            }
+        }
+    }
     const bool wantMute = PauseRules::shouldAutomuteOthers(sinkInputs, static_cast<quint64>(QCoreApplication::applicationPid()), m_config.automuteOthers);
     if (wantMute != m_automuteApplied) {
         m_automuteApplied = wantMute;
