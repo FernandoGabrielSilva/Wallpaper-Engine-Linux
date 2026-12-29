@@ -871,6 +871,49 @@ private slots:
         if (!oldRuntime.isEmpty()) qputenv("XDG_RUNTIME_DIR", oldRuntime);
         else qunsetenv("XDG_RUNTIME_DIR");
     }
+
+    void wallpaperModelPaginationSortAndActiveOutputs() {
+        QVector<lwe::WallpaperProject> items;
+        for (int i = 1; i <= 30; ++i) {
+            lwe::WallpaperProject p;
+            p.id = QString::number(i);
+            p.path = QString("/tmp/wp-%1").arg(i, 2, 10, QChar('0'));
+            p.title = QString("Title %1").arg(i, 2, 10, QChar('0'));
+            p.author = "A";
+            p.type = lwe::WallpaperType::Scene;
+            p.valid = true;
+            items.push_back(p);
+        }
+        lwe::WallpaperModel model;
+        model.setProjects(items);
+        model.setPageSize(12);
+        QCOMPARE(model.page(), 1);
+        QCOMPARE(model.pageCount(), 3);
+        QCOMPARE(model.totalFiltered(), 30);
+        QCOMPARE(model.rowCount(), 12);
+
+        model.setPage(2);
+        QCOMPARE(model.page(), 2);
+        QCOMPARE(model.rowCount(), 12);
+        QCOMPARE(model.data(model.index(0, 0), lwe::WallpaperModel::TitleRole).toString(), QString("Title 13"));
+
+        model.setSearchText("Title 30");
+        QCOMPARE(model.page(), 1);
+        QCOMPARE(model.totalFiltered(), 1);
+        QCOMPARE(model.rowCount(), 1);
+
+        model.setSearchText("");
+        model.setSortBy("title");
+        model.setSortAscending(false);
+        QCOMPARE(model.page(), 1);
+        QCOMPARE(model.data(model.index(0, 0), lwe::WallpaperModel::TitleRole).toString(), QString("Title 30"));
+
+        QMap<QString, QString> active;
+        active.insert("HDMI-A-1", "/tmp/wp-01");
+        model.setActiveWallpapers(active);
+        model.setSearchText("Title 01");
+        QCOMPARE(model.data(model.index(0, 0), lwe::WallpaperModel::ActiveOutputsRole).toString(), QString("HDMI-A-1"));
+    }
 };
 
 QTEST_MAIN(CoreTests)
