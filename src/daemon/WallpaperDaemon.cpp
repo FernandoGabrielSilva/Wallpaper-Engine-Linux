@@ -13,6 +13,10 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 
 namespace lwe {
 
@@ -26,9 +30,13 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::handleMonitorTopologyChange);
     m_hyprlandIpc.start();
     m_powerTimer.setInterval(5000);
-    connect(&m_powerTimer, &QTimer::timeout, this, [this]() { refreshPowerState(); });
+    connect(&m_powerTimer, &QTimer::timeout, this, [this]() {
+        refreshPowerState();
+        refreshHyprlandState();
+    });
     m_powerTimer.start();
     refreshPowerState();
+    QTimer::singleShot(0, this, [this]() { refreshHyprlandState(); });
     setStatus("ready");
 }
 
@@ -741,5 +749,63 @@ bool WallpaperDaemon::nextPlaylistItem() {
         return applyToAll(next);
     }
     return false;
+}
+
+void WallpaperDaemon::refreshHyprlandState() {
+    if (!m_config.pauseOnFullscreen && !m_config.pauseOnMaximized) return;
+
+    QProcess proc;
+    proc.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("activewindow")});
+    if (!proc.waitForFinished(250)) {
+        proc.kill();
+        return;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) return;
+
+    const QJsonObject obj = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+    if (obj.isEmpty()) return;
+
+    const bool fullscreen = obj.value("fullscreen").toInt(0) > 0
+                            || obj.value("fullscreenMode").toInt(0) > 0;
+    const QString output = obj.value("monitor").toString();
+    m_activeWindowClass = obj.value("class").toString(m_activeWindowClass);
+
+    if (m_config.pauseOnFullscreen) {
+        if (fullscreen && fullscreenAppAllowed(m_activeWindowClass)) {
+            if (!output.isEmpty()) setFullscreenForOutput(output, true);
+            else onFullscreenChanged(true);
+        } else {
+            if (!output.isEmpty()) setFullscreenForOutput(output, false);
+            else onFullscreenChanged(false);
+        }
+    }
+
+    // Maximized fallback (Hyprland: fullscreenMode 1 can be maximize in some configs; also check "fullscreen" false but workspace has maximized window)
+    if (m_config.pauseOnMaximized) {
+        QProcess proc2;
+        proc2.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")});
+        if (proc2.waitForFinished(250) && proc2.exitStatus() == QProcess::NormalExit && proc2.exitCode() == 0) {
+            const QJsonArray clients = QJsonDocument::fromJson(proc2.readAllStandardOutput()).array();
+            bool anyMax = false;
+            for (const auto& v : clients) {
+                const QJsonObject c = v.toObject();
+                if (!c.value("mapped").toBool(true)) continue;
+                if (c.value("hidden").toBool(false)) continue;
+                const QString mon = c.value("monitor").toString();
+                // Heuristic: treat fullscreenMode==1 or floating false + large on active workspace as maximized? Better use explicit fullscreen/maximized hints.
+                const bool isMax = c.value("fullscreen").toInt(0) == 1; // Hyprland maximize mode
+                if (isMax && fullscreenAppAllowed(c.value("class").toString())) {
+                    if (output.isEmpty() || mon == output) { anyMax = true; break; }
+                }
+            }
+            // Only apply if no fullscreen already handled it.
+            if (anyMax && !fullscreen) {
+                setStatus("paused (maximized)");
+                m_paused = true;
+                refreshAllSlotPauses();
+                emit pausedChanged(m_paused);
+            }
+        }
+    }
 }
 } // namespace lwe

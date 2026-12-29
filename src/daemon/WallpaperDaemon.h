@@ -111,6 +111,7 @@ private:
     void refreshSlotPause(MonitorSlot* slot);
     void refreshAllSlotPauses();
     void refreshPolicyState();
+    void refreshHyprlandState();
     void handleMonitorTopologyChange();
     void onEngineStopped(const QString& output, int exitCode);
 
