@@ -10,6 +10,8 @@ The format is based on Keep a Changelog, and versions follow Semantic Versioning
 - Rust workspace foundation (`lwe-core`, `lwe-cli`, `lwe-render`) with PKG/project/scene/TEX parsing and a wgpu renderer prototype that can produce a PNG from Bunk scene layers.
 - Universal library diagnostic in Rust (`lwe-cli scan|diagnose`) detecting project kinds, pkg resources, effects, and support gaps across local Steam Workshop library.
 - Architecture/compatibility/roadmap docs updated with real audit numbers (250 local projects).
+- Typed Rust scene graph (`Scene/SceneObject/EffectRef`) preserving unknown fields, plus `EffectRegistry` metadata for top detected effects.
+- Rust/wgpu universal composition pass (image/solid/fullscreen/composite placeholders, opacity, basic blend modes, 2D transform/rotation) with per-layer dumps and batch render on real Workshop scenes.
 
 ### Added (in progress, feat/native-engine)
 - Native `lwe-engine` runtime scaffold (window/layer-shell args, control socket, image/video/web/scene-static rendering).

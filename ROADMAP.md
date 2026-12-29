@@ -8,7 +8,9 @@
 - [x] Rust PKG inspect on real Bunk (`PKGV0022`, 93 entries).
 - [x] Rust TEX decoder (TEXB0003/0004 + LZ4 + DXT1/DXT5/RGBA/RG8/R8) initial.
 - [x] Rust/wgpu prototype renders Bunk basic image layers to PNG (no C++ renderer).
-- [ ] Universal typed scene graph (scene/model/material/effect/particle/property).
+- [x] Typed scene graph (Rust) + effect registry metadata for top audit effects.
+- [x] Universal composition prototype: image/solid/fullscreen/composite placeholders, alpha, blend modes, 2D transform/rotation, per-layer PNG dumps, batch render over real Workshop scenes.
+- [ ] Full typed graph runtime (material/shader/particle/animation/property bindings).
 - [ ] Full TEX format coverage + tests against real library samples.
 - [ ] Effect registry + render passes (blur/blend/mask/color/opacity/water/shake/etc.).
 - [ ] Particles/animation/audio-reactive properties.

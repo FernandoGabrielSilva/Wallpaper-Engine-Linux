@@ -21,13 +21,14 @@ waterwaves (67), shake (60), pulse (55), waterripple (44), foliagesway (36), opa
 | `project.json` (scene/video/web/unknown) | Yes | Yes | Yes | N/A | N/A | `lwe-core` loader + tests. |
 | PKG container (`PKGV*`) | Yes | Yes | Yes | N/A | N/A | Reads entries/materializes safely. Bunk = PKGV0022/93 entries. |
 | Source resolution (`scene.json` vs `scene.pkg`) | Yes | Yes | Yes | N/A | Yes (Bunk) | Handles common missing-main case. |
-| Scene JSON object graph (basic) | Yes | Partial | Partial | Partial | No | Counts objects/effects; not full typed graph yet. |
+| Scene JSON object graph (typed) | Yes | Partial | Partial | Partial | No | Rust typed `Scene/SceneObject/EffectRef` (serde, preserves unknown fields); not full animation/particle/property runtime. |
 | TEX decode (Rust) | Yes | Partial | Partial | Partial | Partial | TEXB0003/0004 + LZ4 + DXT1/DXT5/RGBA/RG8/R8 + embedded image. Not full format coverage. |
 | TEX decode (C++ current engine) | Yes | Partial | Partial | Partial | Partial | TEXB0003 fix applied; still incomplete overall. |
-| Image layers (scene) | Yes | Partial | Yes | Partial | Partial | Rust wgpu prototype rendered 3 Bunk layers to PNG. Not full scene. |
-| Solid/fullscreen/composite/util layers | Yes | No | No | No | No | Present in Bunk; not implemented. |
-| Blend/opacity/masks | Yes | No | No | No | No | Needed for many scenes. |
-| Effects/shaders (FBO passes) | Yes | No | No | No | No | 118 pkg projects contain shaders/effects. |
+| Image layers (scene) | Yes | Yes | Yes | Partial | Partial | Rendered in multiple real scene projects (batch). |
+| Solid/fullscreen/composite/util layers | Yes | Partial | Partial | Partial | No | Placeholder/composition handling in Rust renderer; no real offscreen composite/effect passes. |
+| Blend/opacity/transforms/rotation | Yes | Partial | Partial | Partial | No | Alpha + basic blend modes + 2D transform/rotation in Rust/wgpu; masks not implemented. |
+| Effect registry (metadata) | Yes | Yes | N/A | No | No | Top audit effects registered with status/notes; shader execution not implemented. |
+| Effects/shaders (FBO passes) | Yes | No | No | No | No | 118 pkg projects contain shaders/effects; registry only. |
 | Particles | Yes | No | No | No | No | 113 pkg projects contain particles. |
 | Animation/timelines/bindings | Yes | No | No | No | No | Not implemented. |
 | Audio playback/reactive | Yes | No | No | No | No | Audio assets common (80 pkgs). |
@@ -37,11 +38,21 @@ waterwaves (67), shake (60), pulse (55), waterripple (44), foliagesway (36), opa
 | Application wallpapers | Yes | No | No | No | No | Unsafe/unsupported; diagnose warns. |
 | Wayland/X11 apply | Yes (legacy) | N/A | C++ path | Partial | No | Not migrated to Rust. |
 
-## Bunk (`2134765860`) status
+## Bunk (`2134765860`) status (regression test, not project goal)
 - Detected/parsed: **yes** (project, PKG, 93 entries, scene.json, 42 objects).
-- Rust/wgpu rendered output: **yes, partial PNG** (`/tmp/opencode/bunk-rust.png`, 1280x720, 3 basic image layers) via `lwe-render`.
-- Visual parity: **no**. Missing util layers, effects, masks, particles, text, animation, composition passes.
+- Rust/wgpu rendered output: **yes, partial PNG** (`/tmp/opencode/lwe-renders/bunk_2134765860.png`, 1280x720) via `lwe-render`.
+- Layers composed by Rust renderer: 17 (image + solid + fullscreen placeholders); particle/text unsupported; effects detected but not rendered.
+- Per-layer diagnostic PNGs: `/tmp/opencode/lwe-renders/bunk_2134765860_layers.layers/`.
+- Visual parity: **no**. Missing real effect passes, masks, composite FBOs, particles, text, animation/audio bindings.
 - C++ renderer used for Rust PNG: **no**.
+
+## Universal batch validation (Rust/wgpu)
+Rendered PNGs (no C++ renderer) from real Workshop projects:
+- `2134765860` (Bunk, scene/pkg, complex effects) -> partial.
+- `1116432824` (scene gifscene.pkg) -> rendered (basic).
+- `3144072484` (scene pkg) -> rendered (basic).
+- `1506331299`, `1570702683`, `1854644945`, `1963120986` (scene pkgs, batch) -> rendered (basic).
+Also confirmed generic source resolution for `gifscene.pkg`/`gifscene.json`.
 
 ## Known limitations
 - Unknown/extra formats are reported by diagnostic but not fully decoded/rendered.
