@@ -1,0 +1,87 @@
+import QtQuick
+import QtQuick.Window
+import QtMultimedia
+
+Window {
+    id: root
+    visible: true
+    color: "black"
+    width: 1280
+    height: 720
+
+    property string sourceUrl: String(engineSource)
+    property string kind: String(engineType)
+    property bool paused: Boolean(enginePaused)
+    property real volume: Number(engineVolume)
+    property bool muted: Boolean(engineMuted)
+    property string scaling: String(engineScaling)
+
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+
+        Image {
+            id: img
+            anchors.fill: parent
+            visible: root.kind === "image"
+            source: visible ? root.sourceUrl : ""
+            fillMode: root.scaling === "stretch" ? Image.Stretch
+                    : root.scaling === "fit" ? Image.PreserveAspectFit
+                    : Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+        }
+
+        VideoOutput {
+            id: videoOut
+            anchors.fill: parent
+            visible: root.kind === "video"
+            fillMode: root.scaling === "stretch" ? VideoOutput.Stretch
+                    : root.scaling === "fit" ? VideoOutput.PreserveAspectFit
+                    : VideoOutput.PreserveAspectCrop
+        }
+
+        MediaPlayer {
+            id: player
+            source: root.kind === "video" ? root.sourceUrl : ""
+            videoOutput: videoOut
+            audioOutput: AudioOutput {
+                volume: root.muted ? 0 : root.volume
+                muted: root.muted
+            }
+            loops: MediaPlayer.Infinite
+            playbackRate: 1.0
+            onErrorOccurred: (error, errorString) => console.log("lwe-engine video error:", error, errorString)
+        }
+
+        Loader {
+            id: webLoader
+            anchors.fill: parent
+            active: root.kind === "web"
+            visible: active
+            source: active ? "WebView.qml" : ""
+            onLoaded: if (item) item.pageUrl = root.sourceUrl
+        }
+
+        Text {
+            anchors.centerIn: parent
+            visible: root.kind !== "image" && root.kind !== "video" && root.kind !== "web"
+            color: "#aaaaaa"
+            text: root.kind === "scene" ? "Scene nativo: carregador em construção\n" + root.sourceUrl
+                                        : "Formato não suportado pelo motor nativo\n" + root.sourceUrl
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            width: parent.width * 0.8
+        }
+    }
+
+    onPausedChanged: {
+        if (root.kind === "video") {
+            if (root.paused) player.pause(); else player.play();
+        }
+    }
+
+    Component.onCompleted: {
+        if (root.kind === "video") player.play();
+    }
+}

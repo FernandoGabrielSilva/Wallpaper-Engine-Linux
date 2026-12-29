@@ -61,6 +61,32 @@ add_executable(lwe_tests tests/CoreTests.cpp)
 target_link_libraries(lwe_tests PRIVATE lwe_core Qt6::Test)
 add_test(NAME core COMMAND lwe_tests)
 
+# --- Native engine (lwe-engine) ---
+find_package(Qt6 COMPONENTS Multimedia QUIET)
+find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
+if(TARGET Qt6::Multimedia)
+    qt_add_executable(lwe-engine
+        src/engine/main.cpp
+    )
+    qt_add_qml_module(lwe-engine
+        URI LweEngine
+        VERSION 1.0
+        QML_FILES
+            src/engine/qml/EngineRoot.qml
+            src/engine/qml/WebView.qml
+        RESOURCE_PREFIX /lwe/engine
+    )
+    target_include_directories(lwe-engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(lwe-engine PRIVATE
+        lwe_core
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network Qt6::Multimedia
+    )
+    if(TARGET Qt6::WebEngineQuick)
+        target_link_libraries(lwe-engine PRIVATE Qt6::WebEngineQuick)
+        target_compile_definitions(lwe-engine PRIVATE LWE_HAVE_WEBENGINE=1)
+    endif()
+endif()
+
 # --- Native Wayland layer-shell plugin (optional build when QtWayland private headers exist) ---
 find_package(Qt6 COMPONENTS WaylandClient QUIET)
 find_package(Qt6 COMPONENTS WaylandClientPrivate QUIET)
@@ -100,3 +126,9 @@ if(TARGET Qt6::WaylandClientPrivate AND TARGET PkgConfig::WaylandClientPkg)
 endif()
 
 install(TARGETS linux-wallpaper-engine RUNTIME DESTINATION bin)
+if(TARGET lwe-engine)
+    install(TARGETS lwe-engine RUNTIME DESTINATION bin)
+endif()
+if(TARGET lwe-layer-shell)
+    install(TARGETS lwe-layer-shell LIBRARY DESTINATION lib/qt6/plugins/wayland-shell-integration)
+endif()
