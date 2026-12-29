@@ -102,6 +102,7 @@ add_library(lwe_engine_core STATIC
     src/engine/web/WebLocalServer.cpp
     src/engine/audio/AudioSpectrum.cpp
     src/engine/audio/MprisMonitor.cpp
+    src/engine/EngineControlServer.cpp
     ${LWE_SHADERS_QRC}
 )
 target_sources(lwe_engine_core PRIVATE ${_lwe_qsb_outputs})
@@ -143,6 +144,11 @@ add_executable(lwe_audio_mpris_tests tests/engine/AudioMprisTests.cpp)
 target_include_directories(lwe_audio_mpris_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_audio_mpris_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml)
 add_test(NAME audio_mpris COMMAND lwe_audio_mpris_tests)
+
+add_executable(lwe_control_server_tests tests/engine/EngineControlServerTests.cpp)
+target_include_directories(lwe_control_server_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(lwe_control_server_tests PRIVATE lwe_engine_core Qt6::Test Qt6::Core Qt6::Network)
+add_test(NAME engine_control_server COMMAND lwe_control_server_tests)
 
 # --- Shaders (Task 18) ---
 find_package(Qt6 COMPONENTS ShaderTools QUIET)
