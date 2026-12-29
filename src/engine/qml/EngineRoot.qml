@@ -158,5 +158,11 @@ Window {
 
     Component.onCompleted: {
         if (root.kind === "video") player.play();
+        if (typeof engineInitialPropertiesJson !== "undefined" && engineInitialPropertiesJson && engineInitialPropertiesJson !== "{}") {
+            applyProperties(engineInitialPropertiesJson)
+        }
+        if (typeof engineEffectsJson !== "undefined" && engineEffectsJson && engineEffectsJson !== "") {
+            applyEffects(engineEffectsJson)
+        }
     }
 }

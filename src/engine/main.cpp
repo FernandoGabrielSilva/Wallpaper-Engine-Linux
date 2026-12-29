@@ -222,6 +222,14 @@ int main(int argc, char* argv[]) {
     lwe::Logger::info("lwe-engine", "source=" + state.source + " type=" + state.type);
 
     const QStringList disabledObjects = parser.values(disableOpt);
+    QJsonObject initialProps;
+    for (const QString& kv : parser.values(setPropOpt)) {
+        const int eq = kv.indexOf('=');
+        if (eq <= 0) continue;
+        initialProps.insert(kv.left(eq), kv.mid(eq + 1));
+    }
+    const QString initialPropsJson = QString::fromUtf8(QJsonDocument(initialProps).toJson(QJsonDocument::Compact));
+
     double sceneW = 1920.0;
     double sceneH = 1080.0;
     QVariantList sceneLayers;
@@ -289,6 +297,7 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("sceneWidth", sceneW);
     engine.rootContext()->setContextProperty("sceneHeight", sceneH);
     engine.rootContext()->setContextProperty("engineEffectsJson", parser.value(effectsOpt));
+    engine.rootContext()->setContextProperty("engineInitialPropertiesJson", initialPropsJson);
 
     engine.loadFromModule(QStringLiteral("LweEngine"), QStringLiteral("EngineRoot"));
     if (engine.rootObjects().isEmpty()) {

@@ -39,7 +39,12 @@ WebEngineView {
 
     function applyProperties(propsJson) {
         userPropertiesJson = propsJson || "{}";
-        runJavaScript("if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) { try { window.wallpaperPropertyListener.applyUserProperties(" + userPropertiesJson + "); } catch(e) { console.log(e); } }");
+        runJavaScript("(function(){ try {"
+            + "var raw = " + userPropertiesJson + ";"
+            + "var props = {};"
+            + "Object.keys(raw || {}).forEach(function(k){ var v = raw[k]; props[k] = (v && typeof v === 'object' && ('value' in v)) ? v : {value: v}; });"
+            + "if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) window.wallpaperPropertyListener.applyUserProperties(props);"
+            + "} catch(e) { console.log('lwe props', e); } })();");
     }
 
     function setPaused(paused) {
@@ -69,5 +74,11 @@ WebEngineView {
             const payload = JSON.stringify(left.concat(right))
             runJavaScript("try { if (window.__lweAudioCb) window.__lweAudioCb(" + payload + "); if (window.wallpaperAudioListener) window.wallpaperAudioListener(" + payload + "); } catch(e) {}")
         } catch (e) {}
+    }
+
+    onLoadingChanged: function(loadRequest) {
+        if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+            if (userPropertiesJson && userPropertiesJson !== "{}") applyProperties(userPropertiesJson)
+        }
     }
 }
