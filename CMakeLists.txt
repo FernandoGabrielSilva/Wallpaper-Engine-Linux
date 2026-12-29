@@ -76,6 +76,7 @@ find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
 if(TARGET Qt6::Multimedia)
     qt_add_executable(lwe-engine
         src/engine/main.cpp
+        src/engine/SceneDocument.cpp
     )
     qt_add_qml_module(lwe-engine
         URI LweEngine

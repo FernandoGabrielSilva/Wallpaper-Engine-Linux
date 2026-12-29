@@ -63,11 +63,36 @@ Window {
             onLoaded: if (item) item.pageUrl = root.sourceUrl
         }
 
+        Item {
+            id: sceneRoot
+            anchors.centerIn: parent
+            visible: root.kind === "scene"
+            width: sceneWidth
+            height: sceneHeight
+            scale: Math.min(parent.width / Math.max(1, width), parent.height / Math.max(1, height))
+            Repeater {
+                model: sceneLayers
+                delegate: Image {
+                    x: modelData.x
+                    y: modelData.y
+                    width: modelData.width
+                    height: modelData.height
+                    visible: modelData.visible
+                    opacity: modelData.opacity
+                    source: modelData.image
+                    fillMode: Image.Stretch
+                    asynchronous: true
+                    cache: true
+                }
+            }
+        }
+
         Text {
             anchors.centerIn: parent
-            visible: root.kind !== "image" && root.kind !== "video" && root.kind !== "web"
+            visible: (root.kind !== "image" && root.kind !== "video" && root.kind !== "web" && root.kind !== "scene")
+                     || (root.kind === "scene" && (typeof sceneLayers === "undefined" || !sceneLayers || sceneLayers.length === 0))
             color: "#aaaaaa"
-            text: root.kind === "scene" ? "Scene nativo: carregador em construção\n" + root.sourceUrl
+            text: root.kind === "scene" ? "Scene nativa: sem camadas renderizáveis (ainda)\n" + root.sourceUrl
                                         : "Formato não suportado pelo motor nativo\n" + root.sourceUrl
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap

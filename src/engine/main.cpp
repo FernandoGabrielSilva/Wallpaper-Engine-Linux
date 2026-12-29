@@ -1,6 +1,10 @@
 #include "backend/ControlClient.h"
 #include "core/Logger.h"
 #include "core/Paths.h"
+#include "core/PkgMaterializer.h"
+#include "core/TexReader.h"
+#include "core/WallpaperResolver.h"
+#include "SceneDocument.h"
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -19,6 +23,9 @@
 #include <QScreen>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
+#include <QImage>
+#include <QCryptographicHash>
 
 #include <csignal>
 #include <atomic>
@@ -53,6 +60,76 @@ static QJsonObject okReply(const QJsonObject& extra = {}) {
 }
 static QJsonObject errReply(const QString& msg) {
     return QJsonObject{{"ok", false}, {"error", msg}};
+}
+
+static QString ensureTexPng(const QString& texPath) {
+    const QFileInfo fi(texPath);
+    const QByteArray key = fi.absoluteFilePath().toUtf8() + "|" + QByteArray::number(fi.lastModified().toMSecsSinceEpoch());
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex());
+    const QString out = QDir(lwe::Paths::cacheDir()).filePath("tex/" + hash + ".png");
+    if (QFileInfo::exists(out)) return out;
+    lwe::TexReader reader;
+    QString err;
+    if (!reader.load(texPath, &err)) {
+        lwe::Logger::warn("lwe-engine", "tex decode failed: " + texPath + ": " + err);
+        return {};
+    }
+    QDir().mkpath(QFileInfo(out).absolutePath());
+    if (!reader.image().save(out, "PNG")) {
+        lwe::Logger::warn("lwe-engine", "tex png save failed: " + out);
+        return {};
+    }
+    return out;
+}
+
+static QVariantList buildSceneLayers(const QString& source, double& sceneW, double& sceneH) {
+    QVariantList out;
+    QString sceneJson;
+    const QFileInfo info(source);
+    if (info.isDir()) {
+        sceneJson = QDir(info.absoluteFilePath()).filePath("scene.json");
+    } else if (info.suffix().compare("pkg", Qt::CaseInsensitive) == 0) {
+        QString err;
+        const QString dir = lwe::PkgMaterializer::materialize(info.absoluteFilePath(), &err);
+        if (dir.isEmpty()) {
+            lwe::Logger::warn("lwe-engine", "pkg materialize failed: " + err);
+            return out;
+        }
+        sceneJson = QDir(dir).filePath("scene.json");
+    } else if (info.fileName().compare("scene.json", Qt::CaseInsensitive) == 0) {
+        sceneJson = info.absoluteFilePath();
+    } else {
+        sceneJson = QDir(info.absolutePath()).filePath("scene.json");
+    }
+
+    lwe::SceneDocument doc;
+    QString err;
+    if (!doc.load(sceneJson, &err)) {
+        lwe::Logger::warn("lwe-engine", "scene load failed: " + err);
+        return out;
+    }
+    sceneW = doc.sceneWidth();
+    sceneH = doc.sceneHeight();
+    for (const auto& layer : doc.layers()) {
+        QString img = layer.imageFile;
+        if (img.endsWith(".tex", Qt::CaseInsensitive)) {
+            const QString png = ensureTexPng(img);
+            if (png.isEmpty()) continue;
+            img = png;
+        }
+        if (img.isEmpty() || !QFileInfo::exists(img)) continue;
+        QVariantMap m;
+        m["name"] = layer.name;
+        m["image"] = QUrl::fromLocalFile(img).toString();
+        m["x"] = layer.x;
+        m["y"] = layer.y;
+        m["width"] = layer.width;
+        m["height"] = layer.height;
+        m["opacity"] = layer.opacity;
+        m["visible"] = layer.visible;
+        out.push_back(m);
+    }
+    return out;
 }
 
 int main(int argc, char* argv[]) {
@@ -135,6 +212,14 @@ int main(int argc, char* argv[]) {
     lwe::Logger::setLevel(lwe::LogLevel::Info);
     lwe::Logger::info("lwe-engine", "source=" + state.source + " type=" + state.type);
 
+    double sceneW = 1920.0;
+    double sceneH = 1080.0;
+    QVariantList sceneLayers;
+    if (state.type == "scene") {
+        sceneLayers = buildSceneLayers(state.source, sceneW, sceneH);
+        lwe::Logger::info("lwe-engine", "scene layers loaded: " + QString::number(sceneLayers.size()));
+    }
+
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
     engine.rootContext()->setContextProperty("engineType", state.type);
@@ -142,6 +227,9 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("engineVolume", state.volume);
     engine.rootContext()->setContextProperty("engineMuted", state.muted);
     engine.rootContext()->setContextProperty("engineScaling", parser.value(scalingOpt));
+    engine.rootContext()->setContextProperty("sceneLayers", sceneLayers);
+    engine.rootContext()->setContextProperty("sceneWidth", sceneW);
+    engine.rootContext()->setContextProperty("sceneHeight", sceneH);
 
     engine.loadFromModule(QStringLiteral("LweEngine"), QStringLiteral("EngineRoot"));
     if (engine.rootObjects().isEmpty()) {
@@ -214,13 +302,21 @@ int main(int argc, char* argv[]) {
                         engine.rootContext()->setContextProperty("engineMuted", state.muted);
                         client->write(QJsonDocument(okReply()).toJson(QJsonDocument::Compact) + "\n");
                     } else if (cmd.contains("path") || name == "switch") {
-                        // Basic switch: accept and request reload by setting properties (full reload later)
                         const QString newPath = cmd.value("path").toString();
                         if (!newPath.isEmpty()) {
                             state.source = newPath;
                             state.type = detectType(newPath);
                             engine.rootContext()->setContextProperty("engineSource", QUrl::fromLocalFile(state.source));
                             engine.rootContext()->setContextProperty("engineType", state.type);
+                            if (state.type == "scene") {
+                                double sw = 1920.0, sh = 1080.0;
+                                const QVariantList layers = buildSceneLayers(state.source, sw, sh);
+                                engine.rootContext()->setContextProperty("sceneLayers", layers);
+                                engine.rootContext()->setContextProperty("sceneWidth", sw);
+                                engine.rootContext()->setContextProperty("sceneHeight", sh);
+                            } else {
+                                engine.rootContext()->setContextProperty("sceneLayers", QVariantList{});
+                            }
                         }
                         if (cmd.contains("muted")) { state.muted = cmd.value("muted").toBool(); engine.rootContext()->setContextProperty("engineMuted", state.muted); }
                         if (cmd.contains("volume")) { state.volume = cmd.value("volume").toDouble(1.0); engine.rootContext()->setContextProperty("engineVolume", state.muted ? 0.0 : state.volume); }
