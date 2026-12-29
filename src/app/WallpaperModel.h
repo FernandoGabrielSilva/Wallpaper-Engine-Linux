@@ -16,8 +16,11 @@ class WallpaperModel : public QAbstractListModel {
     Q_PROPERTY(int page READ page WRITE setPage NOTIFY paginationChanged)
     Q_PROPERTY(int pageSize READ pageSize WRITE setPageSize NOTIFY paginationChanged)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY paginationChanged)
+    Q_PROPERTY(int totalPages READ pageCount NOTIFY paginationChanged)
     Q_PROPERTY(int totalFiltered READ totalFiltered NOTIFY paginationChanged)
+    Q_PROPERTY(int resultCount READ totalFiltered NOTIFY paginationChanged)
     Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY sortChanged)
+    Q_PROPERTY(QString sortMode READ sortBy WRITE setSortBy NOTIFY sortChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending WRITE setSortAscending NOTIFY sortChanged)
 public:
     enum Roles {
@@ -64,6 +67,8 @@ public:
     bool sortAscending() const { return m_sortAscending; }
 
     Q_INVOKABLE void setPage(int page);
+    Q_INVOKABLE void nextPage() { setPage(m_page + 1); }
+    Q_INVOKABLE void previousPage() { setPage(m_page - 1); }
     Q_INVOKABLE void setPageSize(int size);
     Q_INVOKABLE void setSortBy(const QString& sortBy);
     Q_INVOKABLE void setSortAscending(bool ascending);
