@@ -7,6 +7,7 @@
 #include "core/WallpaperProperties.h"
 #include "core/WallpaperResolver.h"
 #include "core/PlaylistScheduler.h"
+#include "core/AutostartManager.h"
 #include "daemon/PauseRules.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
@@ -815,6 +816,33 @@ private slots:
         auto nextAfter = lwe::PlaylistScheduler::nextAfter(day, QTime(21,0));
         QCOMPARE(nextAfter.first, QTime(8,0));
         QCOMPARE(nextAfter.second, QString("/morning"));
+    }
+
+    void autostartManagerWritesDesktopFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qputenv("LWE_AUTOSTART_DIR", dir.path().toUtf8());
+        const QString exe = dir.filePath("Linux Wallpaper Engine/bin/linux-wallpaper-engine");
+        QVERIFY(lwe::AutostartManager::setEnabled(true, true, exe));
+        const QString desktop = lwe::AutostartManager::desktopFilePath();
+        QVERIFY(QFile::exists(desktop));
+        QFile f(desktop);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString content = QString::fromUtf8(f.readAll());
+        QVERIFY(content.contains("Type=Application"));
+        QVERIFY(content.contains("Exec=\"" + exe + "\" --autostart --hidden"));
+        QVERIFY(lwe::AutostartManager::isEnabled());
+
+        QVERIFY(lwe::AutostartManager::setEnabled(true, false, exe));
+        QFile f2(desktop);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        const QString content2 = QString::fromUtf8(f2.readAll());
+        QVERIFY(content2.contains("--autostart"));
+        QVERIFY(!content2.contains("--hidden"));
+
+        QVERIFY(lwe::AutostartManager::setEnabled(false, false, exe));
+        QVERIFY(!QFile::exists(desktop));
+        qunsetenv("LWE_AUTOSTART_DIR");
     }
 };
 
