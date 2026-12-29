@@ -68,7 +68,7 @@ static QString resolveObjectImage(const QString& sceneDir, const QJsonObject& ob
     return {};
 }
 
-bool SceneDocument::load(const QString& sceneJsonPath, QString* error) {
+bool SceneFileLoader::load(const QString& sceneJsonPath, QString* error) {
     m_layers.clear();
     QFile f(sceneJsonPath);
     if (!f.open(QIODevice::ReadOnly)) {

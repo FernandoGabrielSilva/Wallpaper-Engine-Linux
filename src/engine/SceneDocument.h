@@ -17,7 +17,7 @@ struct SceneLayer {
     bool visible = true;
 };
 
-class SceneDocument {
+class SceneFileLoader {
 public:
     bool load(const QString& sceneJsonPath, QString* error = nullptr);
     QVector<SceneLayer> layers() const { return m_layers; }
