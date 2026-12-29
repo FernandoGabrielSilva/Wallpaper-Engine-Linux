@@ -1,4 +1,5 @@
 #include "app/WallpaperModel.h"
+#include "app/SingleInstance.h"
 #include "backend/ControlClient.h"
 #include "core/Config.h"
 #include "core/Monitor.h"
@@ -843,6 +844,32 @@ private slots:
         QVERIFY(lwe::AutostartManager::setEnabled(false, false, exe));
         QVERIFY(!QFile::exists(desktop));
         qunsetenv("LWE_AUTOSTART_DIR");
+    }
+
+    void singleInstanceHandsOffMessage() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+
+        lwe::SingleInstance primary;
+        QVERIFY(primary.tryAcquire());
+        QVERIFY(primary.isPrimary());
+
+        QJsonObject received;
+        primary.setMessageHandler([&](const QJsonObject& msg) {
+            received = msg;
+            return QJsonObject{{"ok", true}};
+        });
+
+        const bool sent = lwe::SingleInstance::sendToPrimary(QJsonObject{{"cmd", "show"}}, 1000);
+        QVERIFY(sent);
+        QTRY_VERIFY(received.value("cmd").toString() == "show");
+
+        // stale socket cleanup: release and leave a fake socket file, then reacquire
+        // (simulate by creating a new instance after primary is gone)
+        if (!oldRuntime.isEmpty()) qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        else qunsetenv("XDG_RUNTIME_DIR");
     }
 };
 

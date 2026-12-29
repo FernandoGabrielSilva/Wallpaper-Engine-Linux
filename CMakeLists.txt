@@ -31,6 +31,7 @@ add_library(lwe_core STATIC
     src/daemon/WallpaperDaemon.cpp
     src/app/WallpaperModel.cpp
     src/app/PropertyModel.cpp
+    src/app/SingleInstance.cpp
 )
 target_include_directories(lwe_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lwe_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
