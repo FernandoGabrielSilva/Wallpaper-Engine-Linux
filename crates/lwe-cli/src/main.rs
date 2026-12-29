@@ -1,4 +1,7 @@
-use lwe_core::{diagnose_library, scan_all_default_roots, scan_workshop_root, PkgArchive, SceneSummary, WallpaperProject};
+use lwe_core::{
+    diagnose_library, scan_all_default_roots, scan_workshop_root, PkgArchive, SceneSummary,
+    WallpaperProject,
+};
 use std::env;
 use std::path::PathBuf;
 
@@ -26,14 +29,22 @@ fn cmd_inspect(mut args: impl Iterator<Item = String>) {
     println!("type: {}", proj.kind.clone().unwrap_or_default());
     println!("file: {}", proj.file.clone().unwrap_or_default());
     let source = proj.resolve_source();
-    println!("source: {}", source.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "<none>".into()));
+    println!(
+        "source: {}",
+        source
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<none>".into())
+    );
     if let Some(main) = source {
         if main.extension().and_then(|s| s.to_str()) == Some("pkg") {
             match PkgArchive::open(&main) {
                 Ok(pkg) => {
                     println!("pkg version: {}", pkg.version);
                     println!("pkg entries: {}", pkg.names().len());
-                    for n in pkg.names().iter().take(30) { println!("  - {n}"); }
+                    for n in pkg.names().iter().take(30) {
+                        println!("  - {n}");
+                    }
                     if pkg.contains("scene.json") {
                         println!("scene.json: present inside pkg");
                     } else {
@@ -64,12 +75,22 @@ fn cmd_scan(mut args: impl Iterator<Item = String>) {
     let mut errors = 0usize;
     for sp in &projects {
         match &sp.project {
-            Ok(p) => { *by_kind.entry(p.kind.clone().unwrap_or_else(|| "unknown".into())).or_insert(0) += 1; }
-            Err(_) => { errors += 1; }
+            Ok(p) => {
+                *by_kind
+                    .entry(p.kind.clone().unwrap_or_else(|| "unknown".into()))
+                    .or_insert(0) += 1;
+            }
+            Err(_) => {
+                errors += 1;
+            }
         }
     }
-    for (k,v) in &by_kind { println!("  {k}: {v}"); }
-    if errors > 0 { println!("  invalid: {errors}"); }
+    for (k, v) in &by_kind {
+        println!("  {k}: {v}");
+    }
+    if errors > 0 {
+        println!("  invalid: {errors}");
+    }
 }
 
 fn cmd_diagnose(args: impl Iterator<Item = String>) {
@@ -80,44 +101,75 @@ fn cmd_diagnose(args: impl Iterator<Item = String>) {
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
-            "--json" => { json_out = Some(PathBuf::from(&rest[i+1])); i+=2; }
-            "--limit" => { limit = Some(rest[i+1].parse().unwrap()); i+=2; }
-            v => { root = Some(PathBuf::from(v)); i+=1; }
+            "--json" => {
+                json_out = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--limit" => {
+                limit = Some(rest[i + 1].parse().unwrap());
+                i += 2;
+            }
+            v => {
+                root = Some(PathBuf::from(v));
+                i += 1;
+            }
         }
     }
-    let projects = if let Some(r) = root { scan_workshop_root(&r) } else { scan_all_default_roots() };
+    let projects = if let Some(r) = root {
+        scan_workshop_root(&r)
+    } else {
+        scan_all_default_roots()
+    };
     let mut diag = diagnose_library(&projects);
-    if let Some(l) = limit { diag.projects.truncate(l); }
+    if let Some(l) = limit {
+        diag.projects.truncate(l);
+    }
 
     println!("=== Linux Wallpaper Engine - Library Diagnostic (Rust) ===");
     println!("total_projects: {}", diag.total_projects);
     println!("by_kind:");
-    for (k,v) in &diag.by_kind { println!("  {k}: {v}"); }
+    for (k, v) in &diag.by_kind {
+        println!("  {k}: {v}");
+    }
     println!("pkg_projects: {}", diag.pkg_projects);
     println!("scene_pkg_projects: {}", diag.scene_pkg_projects);
     println!("video_projects: {}", diag.video_projects);
     println!("web_projects: {}", diag.web_projects);
     println!("unknown_projects: {}", diag.unknown_projects);
     println!("top_effects:");
-    for (name, count) in diag.top_effects.iter().take(25) { println!("  {count}\t{name}"); }
+    for (name, count) in diag.top_effects.iter().take(25) {
+        println!("  {count}\t{name}");
+    }
     println!("top_pkg_extensions:");
-    for (name, count) in diag.top_extensions_in_pkgs.iter().take(20) { println!("  {count}\t{name}"); }
+    for (name, count) in diag.top_extensions_in_pkgs.iter().take(20) {
+        println!("  {count}\t{name}");
+    }
 
     // resource presence summary
-    let mut resource_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut warning_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut resource_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut warning_counts: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
     for p in &diag.projects {
-        for r in &p.detected_resources { *resource_counts.entry(r.clone()).or_insert(0) += 1; }
-        for w in &p.warnings { *warning_counts.entry(w.clone()).or_insert(0) += 1; }
+        for r in &p.detected_resources {
+            *resource_counts.entry(r.clone()).or_insert(0) += 1;
+        }
+        for w in &p.warnings {
+            *warning_counts.entry(w.clone()).or_insert(0) += 1;
+        }
     }
     println!("resource_presence:");
     let mut rc: Vec<_> = resource_counts.into_iter().collect();
-    rc.sort_by(|a,b| b.1.cmp(&a.1));
-    for (k,v) in rc { println!("  {v}\t{k}"); }
+    rc.sort_by(|a, b| b.1.cmp(&a.1));
+    for (k, v) in rc {
+        println!("  {v}\t{k}");
+    }
     println!("warnings:");
     let mut wc: Vec<_> = warning_counts.into_iter().collect();
-    wc.sort_by(|a,b| b.1.cmp(&a.1));
-    for (k,v) in wc.iter().take(15) { println!("  {v}\t{k}"); }
+    wc.sort_by(|a, b| b.1.cmp(&a.1));
+    for (k, v) in wc.iter().take(15) {
+        println!("  {v}\t{k}");
+    }
 
     if let Some(out) = json_out {
         std::fs::write(&out, serde_json::to_string_pretty(&diag).unwrap()).expect("write json");

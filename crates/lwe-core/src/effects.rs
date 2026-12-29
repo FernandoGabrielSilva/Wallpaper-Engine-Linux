@@ -42,5 +42,7 @@ pub fn builtin_effects() -> Vec<EffectDefinition> {
 
 pub fn find_effect(name: &str) -> Option<EffectDefinition> {
     let n = name.to_lowercase();
-    builtin_effects().into_iter().find(|e| e.names.iter().any(|x| x.to_lowercase() == n))
+    builtin_effects()
+        .into_iter()
+        .find(|e| e.names.iter().any(|x| x.to_lowercase() == n))
 }

@@ -17,7 +17,9 @@ pub fn default_steam_workshop_roots() -> Vec<PathBuf> {
             ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/workshop/content/431960",
         ] {
             let root = h.join(p);
-            if root.exists() { roots.push(root); }
+            if root.exists() {
+                roots.push(root);
+            }
         }
     }
     roots
@@ -31,15 +33,19 @@ pub fn scan_workshop_root(root: &Path) -> Vec<ScannedProject> {
     };
     for entry in rd.flatten() {
         let dir = entry.path();
-        if !dir.is_dir() { continue; }
+        if !dir.is_dir() {
+            continue;
+        }
         let pj = dir.join("project.json");
-        if !pj.exists() { continue; }
+        if !pj.exists() {
+            continue;
+        }
         out.push(ScannedProject {
             project: WallpaperProject::load_dir(&dir),
             dir,
         });
     }
-    out.sort_by(|a,b| a.dir.cmp(&b.dir));
+    out.sort_by(|a, b| a.dir.cmp(&b.dir));
     out
 }
 

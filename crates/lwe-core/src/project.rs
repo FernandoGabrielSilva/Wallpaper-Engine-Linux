@@ -65,7 +65,10 @@ impl WallpaperProject {
     }
 
     pub fn kind_enum(&self) -> ProjectKind {
-        self.kind.as_deref().map(ProjectKind::parse).unwrap_or(ProjectKind::Unknown)
+        self.kind
+            .as_deref()
+            .map(ProjectKind::parse)
+            .unwrap_or(ProjectKind::Unknown)
     }
 
     /// Resolve the actual content source. Handles common WE case where project.json
@@ -73,20 +76,34 @@ impl WallpaperProject {
     pub fn resolve_source(&self) -> Option<PathBuf> {
         if let Some(f) = self.file.as_deref() {
             let p = self.path.join(f);
-            if p.exists() { return Some(p); }
+            if p.exists() {
+                return Some(p);
+            }
         }
         let pkg = self.path.join("scene.pkg");
-        if pkg.exists() { return Some(pkg); }
+        if pkg.exists() {
+            return Some(pkg);
+        }
         let scene = self.path.join("scene.json");
-        if scene.exists() { return Some(scene); }
+        if scene.exists() {
+            return Some(scene);
+        }
         let gif = self.path.join("gifscene.pkg");
-        if gif.exists() { return Some(gif); }
+        if gif.exists() {
+            return Some(gif);
+        }
         // try first video/html
         if let Ok(rd) = fs::read_dir(&self.path) {
             for e in rd.flatten() {
                 let p = e.path();
-                let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-                if ["mp4","webm","html","htm","gif"].contains(&ext.as_str()) { return Some(p); }
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if ["mp4", "webm", "html", "htm", "gif"].contains(&ext.as_str()) {
+                    return Some(p);
+                }
             }
         }
         None

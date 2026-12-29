@@ -108,17 +108,26 @@ impl Scene {
 }
 
 pub fn vec3_or_vec2(v: &Option<Value>, default: [f32; 3]) -> [f32; 3] {
-    let Some(v) = v else { return default; };
+    let Some(v) = v else {
+        return default;
+    };
     match v {
         Value::Array(a) => {
             let x = a.get(0).and_then(num_f32).unwrap_or(default[0]);
             let y = a.get(1).and_then(num_f32).unwrap_or(default[1]);
             let z = a.get(2).and_then(num_f32).unwrap_or(default[2]);
-            [x,y,z]
+            [x, y, z]
         }
         Value::String(s) => {
-            let parts: Vec<f32> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            [*parts.get(0).unwrap_or(&default[0]), *parts.get(1).unwrap_or(&default[1]), *parts.get(2).unwrap_or(&default[2])]
+            let parts: Vec<f32> = s
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            [
+                *parts.get(0).unwrap_or(&default[0]),
+                *parts.get(1).unwrap_or(&default[1]),
+                *parts.get(2).unwrap_or(&default[2]),
+            ]
         }
         _ => default,
     }
@@ -128,7 +137,9 @@ pub fn vec2(v: &Option<Value>, default: [f32; 2]) -> [f32; 2] {
     [a[0], a[1]]
 }
 fn num_f32(v: &Value) -> Option<f32> {
-    v.as_f64().map(|x| x as f32).or_else(|| v.as_i64().map(|x| x as f32))
+    v.as_f64()
+        .map(|x| x as f32)
+        .or_else(|| v.as_i64().map(|x| x as f32))
 }
 
 pub fn is_visible(v: &Option<Value>) -> bool {
@@ -147,7 +158,13 @@ pub fn value_f32(v: &Option<Value>, default: f32) -> f32 {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(default as f64) as f32,
         Some(Value::String(s)) => s.parse().unwrap_or(default),
         Some(Value::Object(m)) => m.get("value").and_then(num_f32).unwrap_or(default),
-        Some(Value::Bool(b)) => if *b { 1.0 } else { 0.0 },
+        Some(Value::Bool(b)) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
         _ => default,
     }
 }
@@ -155,13 +172,25 @@ pub fn value_f32(v: &Option<Value>, default: f32) -> f32 {
 pub fn object_kind(obj: &SceneObject) -> &'static str {
     let img = obj.image.as_deref().unwrap_or("").to_lowercase();
     if !img.is_empty() {
-        if img.contains("util/solidlayer") { return "solid"; }
-        if img.contains("util/fullscreenlayer") || img.contains("fullscreenlayer") { return "fullscreen"; }
-        if img.contains("util/composelayer") || img.contains("composelayer") { return "composite"; }
+        if img.contains("util/solidlayer") {
+            return "solid";
+        }
+        if img.contains("util/fullscreenlayer") || img.contains("fullscreenlayer") {
+            return "fullscreen";
+        }
+        if img.contains("util/composelayer") || img.contains("composelayer") {
+            return "composite";
+        }
         return "image";
     }
-    if obj.particle.is_some() { return "particle"; }
-    if obj.text.is_some() { return "text"; }
-    if obj.sound.is_some() { return "sound"; }
+    if obj.particle.is_some() {
+        return "particle";
+    }
+    if obj.text.is_some() {
+        return "text";
+    }
+    if obj.sound.is_some() {
+        return "sound";
+    }
     "unknown"
 }
