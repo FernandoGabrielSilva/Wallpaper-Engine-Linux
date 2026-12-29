@@ -24,6 +24,8 @@ Dialog {
     onOpened: {
         monitorCombo.model = daemon.monitors
         loadMonitorOptions()
+        batterySwitch.checked = !!daemon.settings.pauseOnBattery
+        fsAppsField.text = daemon.settings.pauseOnFullscreenApps || ""
         const s = daemon.settings
         engineField.text = s.engineBinary || ""
         assetsField.text = s.assetsDir || ""
@@ -86,6 +88,14 @@ Dialog {
                     text: "Pausar em fullscreen (Hyprland IPC)"
                     ToolTip.visible: hovered
                     ToolTip.text: "Requer Hyprland. Pausa apenas processos gerenciados pelo app; instâncias externas via handoff não podem ser pausadas."
+                }
+                Label { text: "Apps que pausam em fullscreen (classes, uma por linha; vazio = todos)"; color: "#9aa4b2"; font.pixelSize: 11 }
+                TextArea { id: fsAppsField; Layout.fillWidth: true; Layout.preferredHeight: 56; color: "#eef2f7"; wrapMode: TextEdit.NoWrap; placeholderText: "steam\nmpv" }
+                Switch {
+                    id: batterySwitch
+                    text: "Pausar na bateria (detectado via sysfs)"
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Verifica /sys/class/power_supply a cada 5s. Sem bateria (desktop) nunca pausa por este motivo."
                 }
                 Switch {
                     id: hotplugSwitch
@@ -170,6 +180,8 @@ Dialog {
                         "muted": muteSwitch.checked,
                         "noAudioProcessing": noAudioSwitch.checked,
                         "pauseOnFullscreen": pauseSwitch.checked,
+                        "pauseOnFullscreenApps": fsAppsField.text,
+                        "pauseOnBattery": batterySwitch.checked,
                         "restoreOnHotplug": hotplugSwitch.checked,
                         "autoRestartEngine": restartSwitch.checked,
                         "transition": transitionField.text.trim(),

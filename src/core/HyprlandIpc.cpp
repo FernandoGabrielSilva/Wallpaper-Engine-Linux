@@ -85,18 +85,19 @@ void HyprlandIpc::onDisconnected() {
     }
 }
 
-void HyprlandIpc::setFullscreen(bool value, int monitorId) {
+void HyprlandIpc::setFullscreen(bool value, int monitorId, const QString& windowClass) {
     const bool changed = value != m_fullscreen;
     const int previousMonitorId = m_fullscreenMonitorId;
     m_fullscreen = value;
     if (monitorId >= 0) m_fullscreenMonitorId = monitorId;
+    if (!windowClass.isEmpty()) m_activeWindowClass = windowClass;
     if (changed) {
         Logger::info("hyprland", value ? "fullscreen active" : "fullscreen inactive");
         emit fullscreenChanged(value);
-        emit fullscreenMonitorChanged(m_fullscreenMonitorId, value);
+        emit fullscreenMonitorChanged(m_fullscreenMonitorId, value, m_activeWindowClass);
     } else if (value && monitorId >= 0 && monitorId != previousMonitorId) {
         // Same fullscreen state, but now we know which monitor it belongs to.
-        emit fullscreenMonitorChanged(monitorId, true);
+        emit fullscreenMonitorChanged(monitorId, true, m_activeWindowClass);
     }
 }
 
@@ -116,7 +117,8 @@ void HyprlandIpc::readEvents() {
             // from the active window (its "monitor" id) asynchronously.
             refreshActiveWindow();
         } else if (event == QLatin1String("activewindow") || event == QLatin1String("activewindowv2")) {
-            emit activeWindowChanged(data.section(',', 0, 0));
+            m_activeWindowClass = data.section(',', 0, 0);
+            emit activeWindowChanged(m_activeWindowClass);
             refreshActiveWindow();
         } else if (event == QLatin1String("monitoradded") || event == QLatin1String("monitorremoved")) {
             Logger::info("hyprland", "monitor topology changed: " + event + " " + data);
@@ -135,7 +137,7 @@ void HyprlandIpc::onActiveWindowFinished(int exitCode, QProcess::ExitStatus stat
     const auto doc = QJsonDocument::fromJson(m_activeWindowProc.readAllStandardOutput());
     if (!doc.isObject()) return;
     const QJsonObject o = doc.object();
-    setFullscreen(o.value("fullscreen").toInt(0) != 0, o.value("monitor").toInt(-1));
+    setFullscreen(o.value("fullscreen").toInt(0) != 0, o.value("monitor").toInt(-1), o.value("class").toString());
 }
 
 } // namespace lwe

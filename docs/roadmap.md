@@ -25,8 +25,11 @@
 - [x] Pausa manual/por fullscreen (por monitor via id do Hyprland, com fallback global) e indicador de processos ativos.
 - [x] CLI (`--autostart`, `--headless`, `--config`, `--apply`, `--output`, `--doctor`, `--list-monitors`), templates e script de instalação + PKGBUILD.
 
+- [x] Política de recursos: pausa na bateria via sysfs (`pauseOnBattery`, poll de 5s em `/sys/class/power_supply`, raiz sobrescrevível com `LWE_POWER_SUPPLY_ROOT` para testes).
+- [x] Pausa em fullscreen por aplicativo: lista opcional de classes (`pauseOnFullscreenApps`); vazia pausa para qualquer app.
+
 ## Próximas fases
 - [x] Validação no desktop real (2026-12-28): layer-shell em `HDMI-A-1`, handoff entre instâncias, pausa em fullscreen por monitor e shutdown gracioso sem órfãos. Hotplug real ainda pendente.
-- [ ] Política de recursos (CPU/GPU/bateria) e pausa por aplicativo específico.
+- [ ] Throttling adicional de CPU/GPU além do limite de FPS por monitor.
 - [ ] Paridade scene/web/video (limitações herdadas do motor-base; não modificar o motor).
 - [ ] Pausa em instâncias externas (requer extensão do protocolo do motor-base).

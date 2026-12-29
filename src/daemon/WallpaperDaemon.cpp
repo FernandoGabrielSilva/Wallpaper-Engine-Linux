@@ -15,8 +15,14 @@ WallpaperDaemon::WallpaperDaemon(AppConfig config, QObject* parent)
     detectMonitors();
     connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenChanged, this, &WallpaperDaemon::onFullscreenChanged);
     connect(&m_hyprlandIpc, &HyprlandIpc::fullscreenMonitorChanged, this, &WallpaperDaemon::onFullscreenMonitorChanged);
+    connect(&m_hyprlandIpc, &HyprlandIpc::activeWindowChanged, this,
+            [this](const QString& windowClass) { m_activeWindowClass = windowClass; });
     connect(&m_hyprlandIpc, &HyprlandIpc::monitorsChanged, this, &WallpaperDaemon::handleMonitorTopologyChange);
     m_hyprlandIpc.start();
+    m_powerTimer.setInterval(5000);
+    connect(&m_powerTimer, &QTimer::timeout, this, [this]() { refreshPowerState(); });
+    m_powerTimer.start();
+    refreshPowerState();
     setStatus("ready");
 }
 
@@ -166,6 +172,8 @@ QVariantMap WallpaperDaemon::settings() const {
     s["muted"] = m_config.muted;
     s["noAudioProcessing"] = m_config.noAudioProcessing;
     s["pauseOnFullscreen"] = m_config.pauseOnFullscreen;
+    s["pauseOnFullscreenApps"] = m_config.pauseOnFullscreenApps.join('\n');
+    s["pauseOnBattery"] = m_config.pauseOnBattery;
     s["restoreOnHotplug"] = m_config.restoreOnHotplug;
     s["autoRestartEngine"] = m_config.autoRestartEngine;
     s["transition"] = m_config.transition;
@@ -207,6 +215,20 @@ bool WallpaperDaemon::updateSettings(const QVariantMap& patch) {
             else refreshAllSlotPauses();
         }
     }
+    if (patch.contains("pauseOnFullscreenApps")) {
+        QStringList apps;
+        const auto raw = patch.value("pauseOnFullscreenApps").toString()
+                             .split(QRegularExpression("[\n,]"), Qt::SkipEmptyParts);
+        for (const auto& a : raw) {
+            const QString t = a.trimmed();
+            if (!t.isEmpty() && !apps.contains(t)) apps.push_back(t);
+        }
+        m_config.pauseOnFullscreenApps = apps;
+    }
+    if (patch.contains("pauseOnBattery")) {
+        m_config.pauseOnBattery = patch.value("pauseOnBattery").toBool();
+        refreshPowerState();
+    }
     if (patch.contains("restoreOnHotplug")) m_config.restoreOnHotplug = patch.value("restoreOnHotplug").toBool();
     if (patch.contains("autoRestartEngine")) m_config.autoRestartEngine = patch.value("autoRestartEngine").toBool();
     if (patch.contains("transition")) {
@@ -247,7 +269,8 @@ bool WallpaperDaemon::clearHistory() {
 
 void WallpaperDaemon::refreshSlotPause(MonitorSlot* slot) {
     if (!slot || !slot->process || !slot->process->isRunning() || !slot->process->ownsProcess()) return;
-    const bool shouldPause = m_paused || m_fullscreenGlobal || m_fullscreenPausedOutputs.contains(slot->output);
+    const bool shouldPause = m_paused || m_batteryPaused || m_fullscreenGlobal
+        || m_fullscreenPausedOutputs.contains(slot->output);
     slot->process->setPaused(shouldPause);
 }
 
@@ -276,15 +299,33 @@ void WallpaperDaemon::setFullscreenForOutput(const QString& output, bool fullscr
     refreshAllSlotPauses();
 }
 
+bool WallpaperDaemon::refreshPowerState() {
+    const bool now = m_config.pauseOnBattery && PowerSupply::isOnBattery();
+    if (now == m_batteryPaused) return m_batteryPaused;
+    m_batteryPaused = now;
+    refreshAllSlotPauses();
+    setStatus(now ? "paused (battery)" : "resumed");
+    return m_batteryPaused;
+}
+
 bool WallpaperDaemon::isOutputPaused(const QString& output) const {
     const auto it = m_slots.find(output);
     if (it == m_slots.end() || !it->second->process) return false;
     return it->second->process->isPaused();
 }
 
+bool WallpaperDaemon::fullscreenAppAllowed(const QString& windowClass) const {
+    if (m_config.pauseOnFullscreenApps.isEmpty() || windowClass.isEmpty()) return true;
+    for (const auto& app : m_config.pauseOnFullscreenApps) {
+        if (app.compare(windowClass, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
+
 void WallpaperDaemon::onFullscreenChanged(bool fullscreen) {
     if (!m_config.pauseOnFullscreen) return;
     if (fullscreen) {
+        if (!fullscreenAppAllowed(m_activeWindowClass)) return;
         // A per-output fullscreen state was already refined; do not pause everything.
         if (!m_fullscreenPausedOutputs.isEmpty()) return;
         m_fullscreenGlobal = true;
@@ -300,11 +341,15 @@ void WallpaperDaemon::onFullscreenChanged(bool fullscreen) {
     }
 }
 
-void WallpaperDaemon::onFullscreenMonitorChanged(int monitorId, bool fullscreen) {
+void WallpaperDaemon::onFullscreenMonitorChanged(int monitorId, bool fullscreen, const QString& windowClass) {
     if (!m_config.pauseOnFullscreen) return;
     const QString output = m_monitorIds.value(monitorId);
     if (output.isEmpty()) {
         onFullscreenChanged(fullscreen); // unknown monitor: fall back to pausing all
+        return;
+    }
+    if (fullscreen && !fullscreenAppAllowed(windowClass)) {
+        setFullscreenForOutput(output, false); // this app is not in the pause list
         return;
     }
     setFullscreenForOutput(output, fullscreen);

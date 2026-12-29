@@ -16,6 +16,7 @@ add_library(lwe_core STATIC
     src/core/Paths.cpp
     src/core/Config.cpp
     src/core/Monitor.cpp
+    src/core/PowerSupply.cpp
     src/core/HyprlandIpc.cpp
     src/core/WallpaperProject.cpp
     src/core/WallpaperProperties.cpp

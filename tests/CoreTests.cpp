@@ -3,6 +3,7 @@
 #include "core/Config.h"
 #include "core/Monitor.h"
 #include "core/Paths.h"
+#include "core/PowerSupply.h"
 #include "core/WallpaperProperties.h"
 #include "daemon/WallpaperDaemon.h"
 #include "steam/SteamLibraryScanner.h"
@@ -235,6 +236,110 @@ private slots:
         QVERIFY(xrandr[0].primary);
     }
 
+    void powerSupplyParsing() {
+        auto makeSupply = [](const QString& root, const QString& name, const QMap<QString, QString>& files) {
+            const QDir base = QDir(root).filePath(name);
+            QDir().mkpath(base.path());
+            for (auto it = files.begin(); it != files.end(); ++it) {
+                QFile f(base.filePath(it.key()));
+                QVERIFY(f.open(QIODevice::WriteOnly));
+                f.write(it.value().toUtf8());
+            }
+        };
+
+        QTemporaryDir batOnly;
+        QVERIFY(batOnly.isValid());
+        makeSupply(batOnly.path(), "BAT0", {{"type", "Battery\n"}, {"present", "1\n"}, {"status", "Discharging\n"}});
+        QVERIFY(lwe::PowerSupply::hasBattery(batOnly.path()));
+        QVERIFY(lwe::PowerSupply::isOnBattery(batOnly.path()));
+
+        QTemporaryDir acOnline;
+        QVERIFY(acOnline.isValid());
+        makeSupply(acOnline.path(), "BAT0", {{"type", "Battery\n"}, {"present", "1\n"}});
+        makeSupply(acOnline.path(), "AC0", {{"type", "Mains\n"}, {"online", "1\n"}});
+        QVERIFY(lwe::PowerSupply::hasBattery(acOnline.path()));
+        QVERIFY(!lwe::PowerSupply::isOnBattery(acOnline.path()));
+
+        QTemporaryDir acOffline;
+        QVERIFY(acOffline.isValid());
+        makeSupply(acOffline.path(), "BAT0", {{"type", "Battery\n"}, {"present", "1\n"}});
+        makeSupply(acOffline.path(), "AC0", {{"type", "Mains\n"}, {"online", "0\n"}});
+        QVERIFY(lwe::PowerSupply::isOnBattery(acOffline.path()));
+
+        QTemporaryDir desktop;
+        QVERIFY(desktop.isValid());
+        makeSupply(desktop.path(), "AC0", {{"type", "Mains\n"}, {"online", "0\n"}});
+        QVERIFY(!lwe::PowerSupply::hasBattery(desktop.path()));
+        QVERIFY(!lwe::PowerSupply::isOnBattery(desktop.path()));
+
+        QTemporaryDir empty;
+        QVERIFY(empty.isValid());
+        QVERIFY(!lwe::PowerSupply::isOnBattery(empty.path()));
+        QVERIFY(!lwe::PowerSupply::isOnBattery(empty.path() + "/nonexistent"));
+    }
+
+    void daemonBatteryPause() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("runtime/linux-wallpaperengine"));
+        const QString psRoot = dir.filePath("power");
+        QDir().mkpath(QDir(psRoot).filePath("BAT0"));
+        auto writePs = [&](const QString& file, const QString& value) {
+            QFile f(QDir(psRoot).filePath("BAT0/" + file));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(value.toUtf8());
+        };
+        writePs("type", "Battery\n");
+        writePs("present", "1\n");
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        const QByteArray oldPsRoot = qgetenv("LWE_POWER_SUPPLY_ROOT");
+        qputenv("XDG_RUNTIME_DIR", dir.filePath("runtime").toUtf8());
+        qputenv("LWE_POWER_SUPPLY_ROOT", psRoot.toUtf8());
+        qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
+
+        const QString fakeEngine = dir.filePath("fake-engine.sh");
+        QFile script(fakeEngine);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\nsleep 30\n");
+        script.close();
+        QVERIFY(QFile::setPermissions(fakeEngine, QFile::ExeOwner | QFile::ReadOwner));
+
+        QFile wp(dir.filePath("wallpaper"));
+        QVERIFY(wp.open(QIODevice::WriteOnly));
+        wp.write("{}");
+        wp.close();
+
+        lwe::AppConfig cfg = lwe::AppConfig::defaults();
+        cfg.engineBinary = fakeEngine;
+        cfg.pauseOnBattery = true;
+        lwe::WallpaperDaemon daemon(cfg);
+        QVERIFY(daemon.applyWallpaper(wp.fileName(), ""));
+        // Battery policy is re-evaluated explicitly (the 5s timer does the same live).
+        QVERIFY(daemon.refreshPowerState());
+        QVERIFY(daemon.isOutputPaused(""));
+        QVERIFY(!daemon.paused()); // manual pause untouched
+
+        // Plug in AC: a Mains supply coming online ends the battery pause.
+        QDir().mkpath(QDir(psRoot).filePath("AC0"));
+        QFile ac(QDir(psRoot).filePath("AC0/online"));
+        QVERIFY(ac.open(QIODevice::WriteOnly));
+        ac.write("1\n");
+        ac.close();
+        QFile acType(QDir(psRoot).filePath("AC0/type"));
+        QVERIFY(acType.open(QIODevice::WriteOnly));
+        acType.write("Mains\n");
+        acType.close();
+        QVERIFY(!daemon.refreshPowerState());
+        QVERIFY(!daemon.isOutputPaused(""));
+
+        QVERIFY(daemon.stopWallpaper(""));
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR");
+        else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+        if (oldPsRoot.isEmpty()) qunsetenv("LWE_POWER_SUPPLY_ROOT");
+        else qputenv("LWE_POWER_SUPPLY_ROOT", oldPsRoot);
+        qunsetenv("LWE_CONFIG_FILE");
+    }
+
     void monitorOptionsOverride() {
         QTemporaryDir dir;
         qputenv("LWE_CONFIG_FILE", dir.filePath("cfg.json").toUtf8());
@@ -444,6 +549,8 @@ private slots:
             {"volume", -5},
             {"scalingMode", "invalid"},
             {"pauseOnFullscreen", true},
+            {"pauseOnFullscreenApps", "steam\nmpv, discord"},
+            {"pauseOnBattery", true},
             {"autoRestartEngine", true},
             {"restoreOnHotplug", false},
             {"transitionMode", "continue"},
@@ -453,6 +560,8 @@ private slots:
         QCOMPARE(daemon.config().volume, 0);
         QCOMPARE(daemon.config().scalingMode, QString("fit"));
         QVERIFY(daemon.config().pauseOnFullscreen);
+        QCOMPARE(daemon.config().pauseOnFullscreenApps, (QStringList{"steam", "mpv", "discord"}));
+        QVERIFY(daemon.config().pauseOnBattery);
         QVERIFY(daemon.config().autoRestartEngine);
         QVERIFY(!daemon.config().restoreOnHotplug);
         QCOMPARE(daemon.config().transitionMode, QString("continue"));
@@ -467,6 +576,8 @@ private slots:
         const auto reloaded = lwe::Config::load(dir.filePath("cfg.json"));
         QCOMPARE(reloaded.fpsLimit, 240);
         QVERIFY(reloaded.pauseOnFullscreen);
+        QVERIFY(reloaded.pauseOnBattery);
+        QCOMPARE(reloaded.pauseOnFullscreenApps, (QStringList{"steam", "mpv", "discord"}));
     }
 };
 

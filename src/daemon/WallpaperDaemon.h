@@ -4,12 +4,14 @@
 #include "core/Config.h"
 #include "core/HyprlandIpc.h"
 #include "core/Monitor.h"
+#include "core/PowerSupply.h"
 #include "core/WallpaperProject.h"
 #include "core/WallpaperProperties.h"
 #include <QMap>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <map>
 #include <memory>
 
@@ -58,6 +60,8 @@ public:
     // Pauses/resumes only the named output (used for Hyprland fullscreen per monitor).
     Q_INVOKABLE void setFullscreenForOutput(const QString& output, bool fullscreen);
     Q_INVOKABLE bool isOutputPaused(const QString& output) const;
+    // Re-evaluates the battery pause policy; returns the effective battery-pause state.
+    Q_INVOKABLE bool refreshPowerState();
     Q_INVOKABLE bool refreshFullscreenState() const;
 
     int wallpaperCount() const { return m_wallpapers.size(); }
@@ -92,7 +96,8 @@ private:
     void recordHistory(const QString& path);
     void saveConfig();
     void onFullscreenChanged(bool fullscreen);
-    void onFullscreenMonitorChanged(int monitorId, bool fullscreen);
+    void onFullscreenMonitorChanged(int monitorId, bool fullscreen, const QString& windowClass);
+    bool fullscreenAppAllowed(const QString& windowClass) const;
     void refreshSlotPause(MonitorSlot* slot);
     void refreshAllSlotPauses();
     void handleMonitorTopologyChange();
@@ -105,8 +110,11 @@ private:
     QString m_currentPropertiesWallpaper;
     PropertyModel m_propertyModel;
     HyprlandIpc m_hyprlandIpc;
+    QTimer m_powerTimer;
     QString m_status;
     bool m_paused = false; // manual pause (UI), applies to every output
+    bool m_batteryPaused = false; // resource policy: paused while on battery
+    QString m_activeWindowClass; // last known active window class (Hyprland)
     bool m_fullscreenGlobal = false; // fullscreen detected, monitor unknown: pause all
     QSet<QString> m_fullscreenPausedOutputs; // outputs paused by a fullscreen window on them
     QMap<int, QString> m_monitorIds; // Hyprland monitor id -> output name

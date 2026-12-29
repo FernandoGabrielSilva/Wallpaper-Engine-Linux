@@ -50,6 +50,10 @@ QJsonObject Config::toJson(const AppConfig& cfg) {
     o["muted"] = cfg.muted;
     o["no_audio_processing"] = cfg.noAudioProcessing;
     o["pause_on_fullscreen"] = cfg.pauseOnFullscreen;
+    QJsonArray fsApps;
+    for (const auto& a : cfg.pauseOnFullscreenApps) fsApps.append(a);
+    o["pause_on_fullscreen_apps"] = fsApps;
+    o["pause_on_battery"] = cfg.pauseOnBattery;
     o["restore_on_hotplug"] = cfg.restoreOnHotplug;
     o["auto_restart_engine"] = cfg.autoRestartEngine;
     o["transition"] = cfg.transition;
@@ -97,6 +101,14 @@ AppConfig Config::fromJson(const QJsonObject& o) {
     if (o.contains("muted")) c.muted = o.value("muted").toBool(c.muted);
     if (o.contains("no_audio_processing")) c.noAudioProcessing = o.value("no_audio_processing").toBool(c.noAudioProcessing);
     if (o.contains("pause_on_fullscreen")) c.pauseOnFullscreen = o.value("pause_on_fullscreen").toBool(c.pauseOnFullscreen);
+    if (o.contains("pause_on_fullscreen_apps") && o.value("pause_on_fullscreen_apps").isArray()) {
+        c.pauseOnFullscreenApps.clear();
+        for (const auto& v : o.value("pause_on_fullscreen_apps").toArray()) {
+            const QString s = v.toString().trimmed();
+            if (!s.isEmpty()) c.pauseOnFullscreenApps.push_back(s);
+        }
+    }
+    if (o.contains("pause_on_battery")) c.pauseOnBattery = o.value("pause_on_battery").toBool(c.pauseOnBattery);
     if (o.contains("restore_on_hotplug")) c.restoreOnHotplug = o.value("restore_on_hotplug").toBool(c.restoreOnHotplug);
     if (o.contains("auto_restart_engine")) c.autoRestartEngine = o.value("auto_restart_engine").toBool(c.autoRestartEngine);
     if (o.contains("transition")) c.transition = o.value("transition").toString(c.transition);

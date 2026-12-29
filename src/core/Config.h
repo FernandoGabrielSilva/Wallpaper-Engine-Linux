@@ -26,6 +26,8 @@ struct AppConfig {
     bool muted = false;
     bool noAudioProcessing = false;
     bool pauseOnFullscreen = false;
+    QStringList pauseOnFullscreenApps; // window classes; empty = any app pauses
+    bool pauseOnBattery = false;
     bool restoreOnHotplug = true;
     bool autoRestartEngine = false;
     QString transition = "fade";
