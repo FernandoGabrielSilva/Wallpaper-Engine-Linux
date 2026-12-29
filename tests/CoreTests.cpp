@@ -1203,6 +1203,105 @@ private slots:
         if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
         qunsetenv("LWE_CONFIG_FILE");
     }
+
+    void engineBackendBuildsNativeArgs() {
+        lwe::AppConfig cfg;
+        cfg.renderEngine = "native";
+        cfg.nativeEngineBinary = "/usr/bin/lwe-engine";
+        lwe::EngineBackend backend(cfg);
+        lwe::LaunchOptions opt;
+        opt.wallpaperPath = "/tmp/wp.mp4";
+        opt.screenRoot = "HDMI-A-1";
+        opt.layer = "background";
+        opt.fps = 30;
+        opt.volume = 70;
+        opt.muted = false;
+        opt.audioSensitivity = 1.5f;
+        opt.transition = "fade";
+        opt.transitionDurationMs = 900;
+        opt.transitionMode = "freeze";
+        opt.effectsJson = "{\"brightness\":1.0}";
+        opt.properties.insert("speed", "2");
+        opt.disableObjects = {"Layer A"};
+        const QStringList args = backend.buildArgs(opt);
+        QVERIFY(args.contains("/tmp/wp.mp4"));
+        QVERIFY(args.contains("--screen-root"));
+        QVERIFY(args.contains("HDMI-A-1"));
+        QVERIFY(args.contains("--fps"));
+        QVERIFY(args.contains("30"));
+        QVERIFY(args.contains("--volume"));
+        QVERIFY(args.contains("70"));
+        QVERIFY(args.contains("--audio-sensitivity"));
+        QVERIFY(args.contains("--effects"));
+        QVERIFY(args.contains("--disable-object"));
+        QVERIFY(args.contains("Layer A"));
+        QVERIFY(args.contains("--set-property"));
+        QVERIFY(args.contains("speed=2"));
+        QVERIFY(!args.contains("--silent"));
+    }
+
+    void engineBackendExternalArgsUnchanged() {
+        lwe::AppConfig cfg;
+        cfg.renderEngine = "external";
+        cfg.assetsDir = "/assets";
+        lwe::EngineBackend backend(cfg);
+        lwe::LaunchOptions opt;
+        opt.wallpaperPath = "/tmp/wp.mp4";
+        opt.screenRoot = "HDMI-A-1";
+        opt.layer = "background";
+        opt.fps = 30;
+        opt.volume = 70;
+        opt.muted = false;
+        opt.transition = "fade";
+        opt.transitionDurationMs = 900;
+        opt.transitionMode = "freeze";
+        opt.properties.insert("speed", "2");
+        const QStringList args = backend.buildArgs(opt);
+        QCOMPARE(args.mid(0, 4), (QStringList{"--assets-dir", "/assets", "/tmp/wp.mp4", "--screen-root"}));
+        QVERIFY(args.contains("--set-property"));
+        QVERIFY(!args.contains("--audio-sensitivity"));
+        QVERIFY(!args.contains("--disable-object"));
+        QVERIFY(!args.contains("--window"));
+    }
+
+    void controlClientSendCommandRequiresAckAndTimeout() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldRuntime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+        QDir().mkpath(lwe::Paths::controlSocketDir());
+        QLocalServer server;
+        QVERIFY(server.listen(lwe::ControlClient::socketPath("window")));
+        connect(&server, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = server.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); c->write("{\"ok\":true}\n"); c->flush(); c->disconnectFromServer(); });
+        });
+        QJsonObject reply;
+        QVERIFY(lwe::ControlClient::sendCommand("window", QJsonObject{{"cmd","pause"}}, &reply, 500));
+        QCOMPARE(reply.value("ok").toBool(), true);
+        server.close();
+        QFile::remove(lwe::ControlClient::socketPath("window"));
+
+        QLocalServer bad;
+        QVERIFY(bad.listen(lwe::ControlClient::socketPath("window")));
+        connect(&bad, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = bad.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); c->write("{\"ok\":false}\n"); c->flush(); c->disconnectFromServer(); });
+        });
+        QVERIFY(!lwe::ControlClient::sendCommand("window", QJsonObject{{"cmd","pause"}}, nullptr, 300));
+        bad.close();
+        QFile::remove(lwe::ControlClient::socketPath("window"));
+
+        QLocalServer hang;
+        QVERIFY(hang.listen(lwe::ControlClient::socketPath("window2")));
+        connect(&hang, &QLocalServer::newConnection, this, [&]() {
+            QLocalSocket* c = hang.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, this, [c]() { c->readAll(); /* no reply */ });
+        });
+        QVERIFY(!lwe::ControlClient::sendCommand("window2", QJsonObject{{"cmd","pause"}}, nullptr, 100));
+
+        if (oldRuntime.isEmpty()) qunsetenv("XDG_RUNTIME_DIR"); else qputenv("XDG_RUNTIME_DIR", oldRuntime);
+    }
 };
 
 QTEST_MAIN(CoreTests)

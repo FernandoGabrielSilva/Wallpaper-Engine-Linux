@@ -38,6 +38,8 @@ private:
     EngineBackend m_backend;
     QProcess m_process;
     QString m_lastError;
+    QString m_lastControlKey;
+    bool m_lastWasNative = false;
     bool m_paused = false;
     bool m_expectedStop = false;
     bool m_ownsProcess = false;

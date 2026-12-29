@@ -111,16 +111,22 @@ bool ControlClient::sendCommand(const QString& key, const QJsonObject& cmd, QJso
     QElapsedTimer timer;
     timer.start();
     while (timer.elapsed() < timeoutMs) {
-        if (sock.waitForReadyRead(20)) {
+        if (sock.bytesAvailable() > 0 || sock.waitForReadyRead(20)) {
             line += sock.readAll();
             const int nl = line.indexOf('\n');
             if (nl >= 0) { line = line.left(nl); break; }
         }
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-        if (sock.state() != QLocalSocket::ConnectedState && sock.bytesAvailable() <= 0) break;
+        if (sock.state() != QLocalSocket::ConnectedState && sock.bytesAvailable() <= 0) {
+            line += sock.readAll();
+            break;
+        }
     }
+    if (line.isEmpty()) line = sock.readAll();
     sock.disconnectFromServer();
-    const QJsonDocument doc = QJsonDocument::fromJson(line.trimmed());
+    const int nl = line.indexOf('\n');
+    const QByteArray payloadLine = (nl >= 0 ? line.left(nl) : line).trimmed();
+    const QJsonDocument doc = QJsonDocument::fromJson(payloadLine);
     if (!doc.isObject()) return false;
     const QJsonObject obj = doc.object();
     if (reply) *reply = obj;
