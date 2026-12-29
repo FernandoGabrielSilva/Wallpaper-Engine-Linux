@@ -207,7 +207,15 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     spacing: 2
                                     Label { text: title; color: "#eef2f7"; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 13 }
-                                    Label { text: (typeName || "unknown") + "  •  " + path; color: "#8b95a5"; elide: Text.ElideMiddle; Layout.fillWidth: true; font.pixelSize: 11 }
+                                    Label {
+                                        text: (typeName || "unknown")
+                                              + (activeOutputs ? "  •  ativo em: " + activeOutputs : "")
+                                              + "  •  " + path
+                                        color: activeOutputs ? "#8fb3ff" : "#8b95a5"
+                                        elide: Text.ElideMiddle
+                                        Layout.fillWidth: true
+                                        font.pixelSize: 11
+                                    }
                                 }
                             }
                             MouseArea {

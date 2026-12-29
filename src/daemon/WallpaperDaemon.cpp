@@ -736,6 +736,24 @@ void WallpaperDaemon::refreshPolicyState() {
     }
 }
 
+bool WallpaperDaemon::screenshotOutput(const QString& output, const QString& filePath) {
+    const auto it = m_slots.find(output);
+    if (it == m_slots.end() || !it->second->process || !it->second->process->isActive()) {
+        emit error("no active wallpaper for output: " + output);
+        return false;
+    }
+    const QString key = EngineBackend(m_config).controlKeyFor(makeLaunchOptions(it->second->currentWallpaper, output));
+    QJsonObject reply;
+    const bool ok = ControlClient::sendCommand(key,
+        QJsonObject{{"cmd", "screenshot"}, {"path", filePath}}, &reply, 2000);
+    if (!ok || !reply.value("ok").toBool(false)) {
+        emit error("screenshot failed: " + reply.value("error").toString(QStringLiteral("no response")));
+        return false;
+    }
+    setStatus("screenshot saved: " + filePath);
+    return true;
+}
+
 QVariantList WallpaperDaemon::playlists() const {
     return m_config.playlists;
 }

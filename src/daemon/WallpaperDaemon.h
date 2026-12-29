@@ -71,6 +71,7 @@ public:
     Q_INVOKABLE bool startPlaylist(const QString& name, const QString& output = QString());
     Q_INVOKABLE bool stopPlaylist();
     Q_INVOKABLE bool nextPlaylistItem();
+    Q_INVOKABLE bool screenshotOutput(const QString& output, const QString& filePath);
     Q_INVOKABLE QVariantList playlists() const;
 
     int wallpaperCount() const { return m_wallpapers.size(); }
